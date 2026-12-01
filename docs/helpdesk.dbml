@@ -1,3 +1,31 @@
+Project helpdesk {
+  database_type: 'PostgreSQL'
+  Note: '''
+    Modelo de dados de referência do helpdesk. Este arquivo descreve o desenho
+    desejado; alterar a documentação não altera entidades, migrations ou banco.
+
+    Leitura sugerida: Pessoas e acesso → Organização → Atendimento → Auditoria.
+    Filial indica uma unidade; departamento indica um setor compartilhado entre
+    unidades; equipe indica um grupo de atendimento; papel indica permissões.
+    Campos terminados em At representam datas e horários com fuso.
+  '''
+}
+
+Enum user_role_type {
+  admin
+  manager
+  agent
+  user
+}
+
+Enum permission_action {
+  manage
+  create
+  read
+  update
+  delete
+}
+
 Enum token_status {
   active
   revoked
@@ -25,42 +53,67 @@ Enum ticket_priority {
   critical
 }
 
+Enum ticket_pending_reason {
+  awaiting_requester
+  awaiting_supplier
+  scheduled_work
+}
+
+Enum ticket_event_type {
+  created
+  status_changed
+  priority_changed
+  category_changed
+  team_changed
+  assignee_changed
+  resolved
+  reopened
+  closed
+  cancelled
+  sla_applied
+  sla_paused
+  sla_resumed
+}
+
+Enum sla_pause_reason {
+  awaiting_requester
+  awaiting_closure
+}
+
 Table credential {
+  Note: 'Dados de autenticação separados dos dados pessoais. Uma credencial pode ter várias sessões.'
+
   id uuid [pk]
   emailEncrypted varchar(512) [not null]
   emailHash varchar(64) [not null, note: 'HMAC-SHA-256 of the normalized email']
-  password varchar(255) [not null]
+  password varchar(255) [not null, note: 'Hash da senha; nunca a senha em texto.']
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
   deletedAt timestamptz
 
   indexes {
-    emailHash [unique, name: 'credential_email_hash_unique_active']
+    emailHash [unique, name: 'credential_email_hash_unique_active', note: 'Unicidade somente para deletedAt IS NULL. O predicado deve ser aplicado pela migration SQL.']
   }
 }
 
 Table user {
-  id uuid [pk]
-  credentialId uuid [unique, ref: > credential.id]
-  profileId uuid [unique, ref: > profile.id]
-  departmentId uuid [ref: > department.id]
-  createdAt timestamptz [not null]
-  updatedAt timestamptz [not null]
-  deletedAt timestamptz
-}
+  Note: 'Identidade e dados pessoais em uma única tabela. Cada usuário tem uma credencial; departamento é opcional e independente das filiais.'
 
-Table profile {
   id uuid [pk]
-  name varchar [not null]
+  credentialId uuid [not null, unique, ref: - credential.id]
+  name varchar(200) [not null]
   phone varchar
-  remoteAccess varchar
-  isAvailable boolean [not null, default: true]
+  departmentId uuid [ref: > department.id]
+  remoteAccess varchar [note: 'Identificador de acesso remoto; não armazena senha.']
+  isAvailable boolean [not null, default: true, note: 'Disponibilidade para atendimento; não indica sessão online nem permissão.']
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
   deletedAt timestamptz
 }
 
 Table refresh_token {
+  Note: 'Sessões de autenticação. O campo token contém apenas o hash do refresh token.'
+
   id uuid [pk]
   token varchar(64) [not null, unique, note: 'SHA-256 hash']
   expiresAt timestamptz [not null]
@@ -68,7 +121,7 @@ Table refresh_token {
   userAgent varchar
   device varchar
   ip varchar
-  credentialId uuid [ref: > credential.id]
+  credentialId uuid [not null, ref: > credential.id]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
   deletedAt timestamptz
@@ -76,21 +129,36 @@ Table refresh_token {
 
 Table roles {
   id uuid [pk]
-  role varchar [not null]
+  role user_role_type [not null, unique, default: 'user']
+  createdAt timestamptz [not null]
+  updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table permissions {
   id uuid [pk]
-  action varchar [not null]
-  subject varchar [not null]
+  action permission_action [not null]
+  subject varchar [not null, note: 'Recurso sobre o qual a ação é permitida; exemplo: user.']
+  createdAt timestamptz [not null]
+  updatedAt timestamptz [not null]
+  deletedAt timestamptz
+
+  indexes {
+    (action, subject) [unique]
+  }
 }
 
 Table branches {
   id uuid [pk]
   name varchar(200) [not null, unique]
+  createdAt timestamptz [not null]
+  updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table department {
+  Note: 'Catálogo global de setores. Exemplo: Financeiro é cadastrado uma vez e usado por pessoas de várias filiais. Não pertence a uma filial.'
+
   id uuid [pk]
   name varchar(120) [not null, unique]
   description text
@@ -99,25 +167,33 @@ Table department {
   updatedAt timestamptz [not null]
 }
 
-Table user_roles_roles {
-  userId uuid [ref: > user.id]
-  rolesId uuid [ref: > roles.id]
-  indexes { (userId, rolesId) [pk] }
+Table user_role {
+  Note: 'Papéis de cada usuário. Um usuário pode ter vários papéis.'
+
+  userId uuid [not null, ref: > user.id]
+  roleId uuid [not null, ref: > roles.id]
+  indexes { (userId, roleId) [pk] }
 }
 
-Table roles_permissions_permissions {
-  rolesId uuid [ref: > roles.id]
-  permissionsId uuid [ref: > permissions.id]
-  indexes { (rolesId, permissionsId) [pk] }
+Table role_permission {
+  Note: 'Permissões concedidas a cada papel.'
+
+  roleId uuid [not null, ref: > roles.id]
+  permissionId uuid [not null, ref: > permissions.id]
+  indexes { (roleId, permissionId) [pk] }
 }
 
-Table branches_users_user {
-  branchesId uuid [ref: > branches.id]
-  userId uuid [ref: > user.id]
-  indexes { (branchesId, userId) [pk] }
+Table user_branch {
+  Note: 'Filiais às quais o usuário está vinculado. Esse vínculo é independente do departamento.'
+
+  branchId uuid [not null, ref: > branches.id]
+  userId uuid [not null, ref: > user.id]
+  indexes { (branchId, userId) [pk] }
 }
 
 Table audit_log {
+  Note: 'Registro técnico de alterações de dados. Diferente da linha do tempo de atendimento em ticket_history. actorId é um identificador sem FK.'
+
   id uuid [pk]
   action audit_action [not null]
   entityName varchar(120) [not null]
@@ -134,35 +210,63 @@ Table audit_log {
 }
 
 Table ticket_category {
+  Note: 'Categoria sugere uma equipe na abertura. Alterar sua equipe padrão não redistribui chamados existentes. A hierarquia não pode conter ciclos.'
+
   id uuid [pk]
   name varchar(120) [not null, unique]
   description text
   parentId uuid [ref: > ticket_category.id]
+  defaultTeamId uuid [ref: > support_team.id]
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
 }
 
 Table ticket {
+  Note: '''
+    Fluxo: abrir → encaminhar para equipe → assumir → atender/aguardar → resolver → encerrar.
+    Equipe e atendente são opcionais na abertura. Para iniciar atendimento, deve haver equipe
+    e atendente membro dela. Trocar a equipe limpa o atendente se ele não pertencer à nova equipe.
+    Alterações e eventos de histórico são gravados na mesma transação.
+    SLA é opcional: slaPolicyId, slaResolutionMinutes e slaDueAt devem ser todos nulos ou todos preenchidos.
+    Prazo conta desde a abertura em minutos corridos. Pausas ficam em ticket_sla_pause.
+    Aguardar solicitante abre uma pausa; ao retomar, encerra a pausa e estende slaDueAt pela duração.
+    Resolver encerra eventual espera e abre pausa de confirmação. Reabrir encerra essa pausa e
+    estende o vencimento, sem reiniciar o prazo. Encerrar/cancelar apenas fecha a pausa, sem extensão.
+    Atraso usa startedAt da pausa aberta nos estados ativos, data atual quando não pausado,
+    ou resolvedAt nos estados resolved/closed. Pausar não apaga um atraso já existente.
+    Cancelados e chamados sem SLA não recebem indicador de atraso. Atraso não bloqueia o atendimento.
+    branchId registra a unidade do atendimento e não acompanha mudanças no cadastro do usuário.
+    Chamados closed/cancelled ficam somente para consulta; nova demanda pode apontar para relatedTicketId.
+  '''
+
   id uuid [pk]
   number bigint [not null, unique, increment]
   title varchar(200) [not null]
   description text [not null]
 
   requesterId uuid [not null, ref: > user.id]
-  assignedToId uuid [ref: > user.id]
+  teamId uuid [ref: > support_team.id, note: 'Fila responsável; pode ter chamados ainda sem atendente.']
+  assignedToId uuid [ref: > user.id, note: 'Atendente atual. Trocas são registradas em ticket_history.']
   branchId uuid [not null, ref: > branches.id]
   categoryId uuid [ref: > ticket_category.id]
-  slaPolicyId uuid [ref: > sla_policy.id]
+  slaPolicyId uuid [ref: > sla_policy.id, note: 'Política opcional escolhida na abertura; não muda depois.']
+  slaResolutionMinutes int [note: 'Cópia do prazo aplicado na abertura; maior que zero. Nulo quando não há SLA.']
+  slaDueAt timestamptz [note: 'Abertura + prazo copiado + pausas compensadas ao retomar. Só aumenta pelo tempo suspenso; prioridade e edição da política não alteram a meta.']
+  relatedTicketId uuid [ref: > ticket.id, note: 'Chamado anterior relacionado a esta nova solicitação; não pode apontar para si mesmo nem criar ciclos.']
 
-  status ticket_status [not null, default: 'open']
+  status ticket_status [not null, default: 'open', note: 'Transições e permissões descritas no fluxo de atendimento do README.']
+  pendingReason ticket_pending_reason [note: 'Obrigatório somente em pending; nulo nos demais estados. awaiting_requester pausa o SLA; awaiting_supplier e scheduled_work continuam contando.']
   priority ticket_priority [not null, default: 'medium']
 
-  resolution text
+  resolution text [note: 'Obrigatória ao resolver. Reabertura preserva a solução anterior no histórico e limpa este campo.']
+  cancellationReason text [note: 'Obrigatória somente para cancelled.']
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
-  resolvedAt timestamptz
+  resolvedAt timestamptz [note: 'Instante da solução atual; limpo ao reabrir, com o valor anterior preservado no histórico.']
+  autoCloseAt timestamptz [note: 'Encerramento automático opcional após a solução; prazo configurável em horas corridas. Limpo ao reabrir.']
   closedAt timestamptz
+  cancelledAt timestamptz
   deletedAt timestamptz
 
   indexes {
@@ -170,12 +274,17 @@ Table ticket {
     assignedToId
     branchId
     categoryId
+    relatedTicketId
     slaPolicyId
+    (status, slaDueAt)
+    (teamId, status, createdAt)
     (status, priority, createdAt)
   }
 }
 
 Table ticket_comment {
+  Note: 'Conversa pública e notas internas. Uma resposta do solicitante enquanto aguardado retoma o atendimento.'
+
   id uuid [pk]
   ticketId uuid [not null, ref: > ticket.id]
   authorId uuid [not null, ref: > user.id]
@@ -191,9 +300,11 @@ Table ticket_comment {
 }
 
 Table ticket_attachment {
+  Note: 'Quando ligado a comentário, o arquivo herda sua visibilidade. Anexos diretos do chamado são públicos para participantes autorizados; anexos internos devem pertencer a nota interna. A leitura sempre verifica autorização do chamado e comentário.'
+
   id uuid [pk]
   ticketId uuid [not null, ref: > ticket.id]
-  commentId uuid [ref: > ticket_comment.id]
+  commentId uuid [ref: > ticket_comment.id, note: 'Opcional: sem comentário, o anexo pertence diretamente ao chamado. Quando informado, o comentário deve pertencer ao mesmo ticketId; as FKs isoladas não garantem isso.']
   uploadedById uuid [not null, ref: > user.id]
   originalName varchar(255) [not null]
   storageKey varchar(500) [not null]
@@ -208,10 +319,14 @@ Table ticket_attachment {
 }
 
 Table ticket_history {
+  Note: 'Eventos automáticos e imutáveis do atendimento. oldValue/newValue registram apenas os campos pertinentes ao evento, com identificadores e valores anteriores/novos. actorId nulo indica automação. Eventos internos têm isInternal=true; a API filtra conteúdo para o solicitante.'
+
   id uuid [pk]
   ticketId uuid [not null, ref: > ticket.id]
   actorId uuid [ref: > user.id]
-  eventType varchar(80) [not null]
+  eventType ticket_event_type [not null]
+  reason text [note: 'Obrigatório para reabertura, cancelamento e alteração de prioridade.']
+  isInternal boolean [not null, default: true]
   oldValue jsonb
   newValue jsonb
   createdAt timestamptz [not null]
@@ -221,34 +336,44 @@ Table ticket_history {
   }
 }
 
-Table ticket_assignment {
-  id uuid [pk]
-  ticketId uuid [not null, ref: > ticket.id]
-  assignedToId uuid [not null, ref: > user.id]
-  assignedById uuid [ref: > user.id]
-  assignedAt timestamptz [not null]
-  endedAt timestamptz
-  reason varchar(500)
-
-  indexes {
-    (ticketId, assignedAt)
-    assignedToId
-  }
-}
-
 Table sla_policy {
+  Note: 'Prazo de solução em minutos corridos por prioridade. Editar a política vale apenas para novos chamados; cada chamado copia o prazo aplicado. Desativar impede novas aplicações e preserva os vínculos existentes.'
+
   id uuid [pk]
-  name varchar(120) [not null]
+  name varchar(120) [not null, unique]
   priority ticket_priority [not null]
-  firstResponseMinutes int [not null]
-  resolutionMinutes int [not null]
-  businessHoursOnly boolean [not null, default: true]
+  resolutionMinutes int [not null, note: 'Maior que zero. Exemplo: 480 minutos = 8 horas corridas.']
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
 }
 
+Table ticket_sla_pause {
+  Note: '''
+    Uma linha por pausa, somente para chamado com SLA. endedAt nulo indica pausa aberta.
+    awaiting_requester corresponde à espera pelo solicitante; awaiting_closure começa em resolvedAt.
+    Ao retomar, preencher endedAt e estender ticket.slaDueAt pelo intervalo exato, sem arredondar minutos.
+    Resolver após aguardar solicitante compensa a espera antes de registrar resolvedAt e a nova pausa.
+    Encerrar ou cancelar fecha a pausa sem estender o vencimento, preservando a avaliação da solução.
+    No máximo uma pausa aberta por chamado: índice único parcial em ticketId WHERE endedAt IS NULL
+    na migration SQL. Intervalos não podem se sobrepor; endedAt >= startedAt. Pausa, chamado e
+    histórico mudam na mesma transação; pausas encerradas não são editadas nem contabilizadas novamente.
+  '''
+
+  id uuid [pk]
+  ticketId uuid [not null, ref: > ticket.id]
+  reason sla_pause_reason [not null]
+  startedAt timestamptz [not null]
+  endedAt timestamptz
+
+  indexes {
+    (ticketId, startedAt)
+  }
+}
+
 Table support_team {
+  Note: 'Grupo de atendimento, como Suporte N1. ticket.teamId define a fila da equipe; assignedToId define o atendente. Desativar equipe impede novos encaminhamentos; chamados existentes devem ser tratados ou transferidos.'
+
   id uuid [pk]
   name varchar(120) [not null, unique]
   description text
@@ -264,4 +389,39 @@ Table support_team_member {
   indexes {
     (teamId, userId) [pk]
   }
+}
+
+TableGroup pessoas_e_acesso {
+  user
+  credential
+  refresh_token
+  roles
+  permissions
+  user_role
+  role_permission
+}
+
+TableGroup organizacao {
+  branches
+  department
+  user_branch
+  support_team
+  support_team_member
+}
+
+TableGroup atendimento {
+  ticket
+  ticket_category
+  ticket_comment
+  ticket_attachment
+  ticket_history
+}
+
+TableGroup auditoria {
+  audit_log
+}
+
+TableGroup prazos_de_atendimento {
+  sla_policy
+  ticket_sla_pause
 }
