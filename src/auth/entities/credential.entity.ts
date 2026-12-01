@@ -4,11 +4,11 @@ import { Column, Entity, Index, OneToMany, OneToOne } from 'typeorm';
 import { User } from 'src/users/entity/user.entity';
 
 @Entity()
+@Index('credential_email_hash_unique_active', ['emailHash'], {
+  unique: true,
+  where: '"deletedAt" IS NULL',
+})
 export class Credential extends BaseEntity {
-  @Index('credential_email_hash_unique_active', ['emailHash'], {
-    unique: true,
-    where: '"deletedAt" IS NULL',
-  })
   @Column({ length: 512 })
   emailEncrypted: string;
 

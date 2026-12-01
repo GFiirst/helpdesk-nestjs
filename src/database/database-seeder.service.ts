@@ -11,7 +11,6 @@ import { PERMISSIONS } from '../permissions/permissions.map';
 import { UserRoles } from '../roles/enums/user-roles';
 import { Roles } from '../roles/roles.entity';
 import { FieldEncryptionService } from '../security/field-encryption.service';
-import { Profile } from '../users/entity/profile.entity';
 import { User } from '../users/entity/user.entity';
 
 interface PermissionDefinition {
@@ -156,8 +155,7 @@ export class DatabaseSeederService {
         password: await bcrypt.hash(password, this.configService.getOrThrow<number>('BCRYPT_SALT')),
       }),
     );
-    const profile = await manager.save(Profile, manager.create(Profile, { name }));
-    await manager.save(User, manager.create(User, { branches: [adminBranch], credential, profile, roles: [adminRole] }));
+    await manager.save(User, manager.create(User, { branches: [adminBranch], credential, name, roles: [adminRole] }));
     return true;
   }
 

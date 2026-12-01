@@ -296,6 +296,7 @@ Table ticket_comment {
 
   indexes {
     (ticketId, createdAt)
+    (id, ticketId) [unique, name: 'UQ_ticket_comment_id_ticket']
   }
 }
 
@@ -304,7 +305,7 @@ Table ticket_attachment {
 
   id uuid [pk]
   ticketId uuid [not null, ref: > ticket.id]
-  commentId uuid [ref: > ticket_comment.id, note: 'Opcional: sem comentário, o anexo pertence diretamente ao chamado. Quando informado, o comentário deve pertencer ao mesmo ticketId; as FKs isoladas não garantem isso.']
+  commentId uuid [note: 'Opcional: sem comentário, o anexo pertence diretamente ao chamado. A FK composta (commentId, ticketId) garante que o comentário seja do mesmo chamado.']
   uploadedById uuid [not null, ref: > user.id]
   originalName varchar(255) [not null]
   storageKey varchar(500) [not null]
@@ -425,3 +426,5 @@ TableGroup prazos_de_atendimento {
   sla_policy
   ticket_sla_pause
 }
+
+Ref: ticket_attachment.(commentId, ticketId) > ticket_comment.(id, ticketId)

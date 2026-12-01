@@ -1,0 +1,15 @@
+export enum TicketEventType {
+  CREATED = 'created',
+  STATUS_CHANGED = 'status_changed',
+  PRIORITY_CHANGED = 'priority_changed',
+  CATEGORY_CHANGED = 'category_changed',
+  TEAM_CHANGED = 'team_changed',
+  ASSIGNEE_CHANGED = 'assignee_changed',
+  RESOLVED = 'resolved',
+  REOPENED = 'reopened',
+  CLOSED = 'closed',
+  CANCELLED = 'cancelled',
+  SLA_APPLIED = 'sla_applied',
+  SLA_PAUSED = 'sla_paused',
+  SLA_RESUMED = 'sla_resumed',
+}

@@ -30,6 +30,7 @@ export class RefreshToken extends BaseEntity {
 
   @ManyToOne(() => Credential, (credential) => credential.refreshTokens, {
     onDelete: 'CASCADE',
+    nullable: false,
   })
   credential: Credential;
 }

@@ -68,6 +68,7 @@ export class UsersService {
       }
 
       const user = manager.create(User, {
+        name: dto.name,
         credential,
         roles: [role],
         branches,

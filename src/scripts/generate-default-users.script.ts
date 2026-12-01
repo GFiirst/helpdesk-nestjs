@@ -3,7 +3,6 @@ import { UserRoles } from 'src/roles/enums/user-roles';
 import { Roles } from 'src/roles/roles.entity';
 import { Credential } from 'src/auth/entities/credential.entity';
 import { User } from 'src/users/entity/user.entity';
-import { Profile } from 'src/users/entity/profile.entity';
 import * as bcrypt from 'bcrypt';
 import { Branches } from 'src/branches/branches.entity';
 import { ConfigService } from '@nestjs/config';
@@ -18,7 +17,6 @@ async function generateDefaultUsers() {
   const credentialRepository = AppDataSource.getRepository(Credential);
   const roleRepository = AppDataSource.getRepository(Roles);
   const userRepository = AppDataSource.getRepository(User);
-  const profileRepository = AppDataSource.getRepository(Profile);
   const branchRepository = AppDataSource.getRepository(Branches);
 
   const existsAdminUser = await credentialRepository.findOne({
@@ -28,7 +26,7 @@ async function generateDefaultUsers() {
   });
 
   if (!existsAdminUser) {
-    await adminUser(roleRepository, credentialRepository, userRepository, profileRepository, branchRepository);
+    await adminUser(roleRepository, credentialRepository, userRepository, branchRepository);
   }
 }
 
@@ -36,7 +34,6 @@ async function adminUser(
   roleRepository: Repository<Roles>,
   credentialRepository: Repository<Credential>,
   userRepository: Repository<User>,
-  profileRepository: Repository<Profile>,
   branchRepository: Repository<Branches>,
 ) {
   const adminBranch = await branchRepository.findOne({
@@ -68,15 +65,11 @@ async function adminUser(
   await credentialRepository.save(credential);
 
   const user = new User();
+  user.name = process.env.ADMIN_NAME?.trim() || 'Admin';
   user.credential = credential;
   user.roles = [adminRole];
   user.branches = [adminBranch];
   await userRepository.save(user);
-
-  const profile = new Profile();
-  profile.name = process.env.ADMIN_NAME ?? 'Admin';
-  profile.user = user;
-  await profileRepository.save(profile);
 }
 
 void generateDefaultUsers()

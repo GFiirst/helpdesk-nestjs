@@ -20,7 +20,9 @@ Tests under `src/**/*.spec.ts` currently verify:
 - allowed file signatures and spoofed-content rejection;
 - AES-256-GCM encryption round trips and tamper detection.
 - randomized field encryption and stable normalized email hashes.
-- validated OpenTelemetry defaults and accepted OTLP protocols.
+- validated OpenTelemetry defaults and accepted OTLP protocols;
+- entity/table/column alignment with DBML, including nullability and enum values;
+- email lookup indexes, a single open SLA pause, and attachment/comment ownership mappings.
 
 Unit tests do not require PostgreSQL or SMTP.
 

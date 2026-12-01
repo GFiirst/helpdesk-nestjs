@@ -3,6 +3,13 @@ import { Transform } from 'class-transformer';
 import { ArrayNotEmpty, IsArray, IsEmail, IsNotEmpty, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class CreateUserDto {
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  @ApiProperty({ example: 'Maria Silva', maxLength: 200 })
+  name: string;
+
   @IsEmail()
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @MaxLength(255, { message: 'The email cannot exceed 255 characters' })

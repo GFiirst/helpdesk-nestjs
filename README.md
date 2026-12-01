@@ -150,6 +150,11 @@ npm run typeorm:run
 
 `DB_SYNC` should remain `false` outside disposable local databases.
 
+The helpdesk entity migration merges profile fields into `user`, creates the ticket/support/SLA tables, and renames join tables while retaining their memberships. Legacy profiles are kept in `_legacy_profile` for rollback, including records with no user link. Existing users without a name receive `User <uuid>` until their name is updated. Nonempty department names are trimmed and consolidated into the global catalog.
+
+The migration rejects users or sessions without credentials, oversized legacy profile names/departments, and duplicate roles/permissions before converting data. User creation now requires `name` (up to 200 characters). The ticket and SLA entities are registered, but their planned controllers and workflow services still need implementation.
+
+
 ## API endpoints
 
 | Method | Route                   | Authentication                     | Description                                  |
