@@ -1,34 +1,155 @@
 import { Action } from 'src/casl/enums/casl-action';
 import { UserRoles } from 'src/roles/enums/user-roles';
 
-const everyone = [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER];
-const support = [UserRoles.MANAGER, UserRoles.AGENT];
-const managers = [UserRoles.MANAGER];
-const permission = (subject: string, action: Action, roles: UserRoles[]) => ({ permissions: `${subject}.${action}`, roles });
-const catalog = (subject: string) => [
-  permission(subject, Action.Read, everyone),
-  permission(subject, Action.Create, managers),
-  permission(subject, Action.Update, managers),
-];
-
 export const PERMISSIONS = {
-  manage: [permission('manage', Action.Manage, [UserRoles.ADMIN])],
-  user: [permission('user', Action.Create, managers)],
-  support_team: [...catalog('support_team'), permission('support_team', Action.Delete, managers)],
-  ticket_category: catalog('ticket_category'),
-  sla_policy: catalog('sla_policy'),
+  manage: [
+    {
+      permissions: `manage.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+  ],
+  user: [
+    {
+      permissions: `user.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `user.${Action.Create}`,
+      roles: [UserRoles.MANAGER],
+    },
+  ],
+  support_team: [
+    {
+      permissions: `support_team.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `support_team.${Action.Read}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
+    {
+      permissions: `support_team.${Action.Create}`,
+      roles: [UserRoles.MANAGER],
+    },
+    {
+      permissions: `support_team.${Action.Update}`,
+      roles: [UserRoles.MANAGER],
+    },
+    {
+      permissions: `support_team.${Action.Delete}`,
+      roles: [UserRoles.MANAGER],
+    },
+  ],
+  ticket_category: [
+    {
+      permissions: `ticket_category.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket_category.${Action.Read}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
+    {
+      permissions: `ticket_category.${Action.Create}`,
+      roles: [UserRoles.MANAGER],
+    },
+    {
+      permissions: `ticket_category.${Action.Update}`,
+      roles: [UserRoles.MANAGER],
+    },
+  ],
+  sla_policy: [
+    {
+      permissions: `sla_policy.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `sla_policy.${Action.Read}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
+    {
+      permissions: `sla_policy.${Action.Create}`,
+      roles: [UserRoles.MANAGER],
+    },
+    {
+      permissions: `sla_policy.${Action.Update}`,
+      roles: [UserRoles.MANAGER],
+    },
+  ],
   ticket: [
-    permission('ticket', Action.Read, everyone),
-    permission('ticket', Action.Create, everyone),
-    permission('ticket', Action.Update, everyone),
+    {
+      permissions: `ticket.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket.${Action.Read}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
+    {
+      permissions: `ticket.${Action.Create}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
+    {
+      permissions: `ticket.${Action.Update}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT, UserRoles.USER],
+    },
   ],
   ticket_support: [
-    permission('ticket_support', Action.Read, support),
-    permission('ticket_support', Action.Update, support),
-    permission('ticket_support', Action.Manage, managers),
+    {
+      permissions: `ticket_support.${Action.Manage}`,
+      roles: [UserRoles.ADMIN, UserRoles.MANAGER],
+    },
+    {
+      permissions: `ticket_support.${Action.Read}`,
+      roles: [UserRoles.AGENT],
+    },
+    {
+      permissions: `ticket_support.${Action.Update}`,
+      roles: [UserRoles.AGENT],
+    },
   ],
-  ticket_assignment: [permission('ticket_assignment', Action.Update, support)],
-  ticket_priority: [permission('ticket_priority', Action.Update, support)],
-  ticket_on_behalf: [permission('ticket_on_behalf', Action.Create, managers)],
-  ticket_internal: [permission('ticket_internal', Action.Read, support), permission('ticket_internal', Action.Create, support)],
-};
+  ticket_assignment: [
+    {
+      permissions: `ticket_assignment.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket_assignment.${Action.Update}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT],
+    },
+  ],
+  ticket_priority: [
+    {
+      permissions: `ticket_priority.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket_priority.${Action.Update}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT],
+    },
+  ],
+  ticket_on_behalf: [
+    {
+      permissions: `ticket_on_behalf.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket_on_behalf.${Action.Create}`,
+      roles: [UserRoles.MANAGER],
+    },
+  ],
+  ticket_internal: [
+    {
+      permissions: `ticket_internal.${Action.Manage}`,
+      roles: [UserRoles.ADMIN],
+    },
+    {
+      permissions: `ticket_internal.${Action.Read}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT],
+    },
+    {
+      permissions: `ticket_internal.${Action.Create}`,
+      roles: [UserRoles.MANAGER, UserRoles.AGENT],
+    },
+  ],
+} as const;

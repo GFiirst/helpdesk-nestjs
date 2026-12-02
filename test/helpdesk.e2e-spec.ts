@@ -88,7 +88,7 @@ describe('Helpdesk routes (e2e)', () => {
       role ??= manager.create(Roles, { role: roleName });
       role.permissions = [];
       for (const definition of Object.values(PERMISSIONS).flat()) {
-        if (!definition.roles.includes(roleName)) continue;
+        if (!(definition.roles as readonly UserRoles[]).includes(roleName)) continue;
         const [subject, action] = definition.permissions.split('.') as [Subjects, Action];
         let permission = await manager.findOneBy(Permissions, { subject, action });
         permission ??= await manager.save(Permissions, manager.create(Permissions, { subject, action }));

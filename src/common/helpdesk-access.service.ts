@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
 import { Action } from 'src/casl/enums/casl-action';
 import { Subjects } from 'src/casl/enums/casl-subject';
 import { Ticket } from 'src/tickets/entities/ticket.entity';
@@ -7,14 +8,11 @@ import { EntityManager } from 'typeorm';
 
 @Injectable()
 export class HelpdeskAccessService {
+  constructor(private readonly caslAbilityFactory: CaslAbilityFactory) {}
+
   can(user: User, action: Action, subject: Subjects): boolean {
-    return user.roles.some((role) =>
-      role.permissions.some(
-        (permission) =>
-          (permission.subject === 'manage' && permission.action === Action.Manage) ||
-          (permission.subject === subject && (permission.action === action || permission.action === Action.Manage)),
-      ),
-    );
+    const ability = this.caslAbilityFactory.createForUser(user);
+    return ability.can(Action.Manage, 'manage') || ability.can(action, subject);
   }
 
   require(user: User, action: Action, subject: Subjects): void {

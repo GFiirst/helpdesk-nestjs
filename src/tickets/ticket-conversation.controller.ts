@@ -1,3 +1,5 @@
+import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
+import { Action } from 'src/casl/enums/casl-action';
 import {
   Body,
   Controller,
@@ -29,31 +31,37 @@ export class TicketConversationController {
   constructor(private readonly conversation: TicketConversationService) {}
 
   @Get('comments')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   comments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @CurrentUser() user: User) {
     return this.conversation.comments(id, query, user);
   }
 
   @Post('comments')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Update, 'ticket'))
   comment(@Param('ticketId', ParseUUIDPipe) id: string, @Body() dto: CreateTicketCommentDto, @CurrentUser() user: User) {
     return this.conversation.addComment(id, dto, user);
   }
 
   @Get('history')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   history(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: HistoryQueryDto, @CurrentUser() user: User) {
     return this.conversation.history(id, query, user);
   }
 
   @Get('sla-pauses')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   pauses(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @CurrentUser() user: User) {
     return this.conversation.pauses(id, query, user);
   }
 
   @Get('attachments')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   attachments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @CurrentUser() user: User) {
     return this.conversation.attachments(id, query, user);
   }
 
   @Post('attachments')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Update, 'ticket'))
   @UseInterceptors(FileInterceptor('file'))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -73,6 +81,7 @@ export class TicketConversationController {
   }
 
   @Get('attachments/:attachmentId/download')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   async download(
     @Param('ticketId', ParseUUIDPipe) id: string,
     @Param('attachmentId', ParseUUIDPipe) attachmentId: string,
