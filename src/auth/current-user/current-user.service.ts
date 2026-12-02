@@ -16,7 +16,7 @@ export class CurrentUserService {
   ) {}
 
   private get user() {
-    if (!this.request.user) throw new UnauthorizedException();
+    if (!this.request?.user) throw new UnauthorizedException();
     return this.request.user;
   }
 

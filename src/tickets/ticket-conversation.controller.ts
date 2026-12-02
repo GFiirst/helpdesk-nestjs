@@ -6,7 +6,6 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
-  Req,
   Post,
   Query,
   Res,
@@ -17,7 +16,6 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { AuthenticatedRequest } from 'src/auth/interfaces/auth-request.interface';
 import { PageQueryDto } from 'src/common/dto/page-query.dto';
 import type { UploadedFile as FilePayload } from 'src/upload/uploaded-file.interface';
 import { TicketConversationService } from './ticket-conversation.service';
@@ -33,37 +31,33 @@ export class TicketConversationController {
 
   @Get('comments')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
-  comments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.ticketConversationService.comments(id, query, request.user);
+  comments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto) {
+    return this.ticketConversationService.comments(id, query);
   }
 
   @Post('comments')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Update, 'ticket'))
   @ApiBody({ type: CreateTicketCommentDto })
-  comment(
-    @Param('ticketId', ParseUUIDPipe) id: string,
-    @Body() createTicketCommentDto: CreateTicketCommentDto,
-    @Req() request: AuthenticatedRequest,
-  ) {
-    return this.ticketConversationService.addComment(id, createTicketCommentDto, request.user);
+  comment(@Param('ticketId', ParseUUIDPipe) id: string, @Body() createTicketCommentDto: CreateTicketCommentDto) {
+    return this.ticketConversationService.addComment(id, createTicketCommentDto);
   }
 
   @Get('history')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
-  history(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: HistoryQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.ticketConversationService.history(id, query, request.user);
+  history(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: HistoryQueryDto) {
+    return this.ticketConversationService.history(id, query);
   }
 
   @Get('sla-pauses')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
-  pauses(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.ticketConversationService.pauses(id, query, request.user);
+  pauses(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto) {
+    return this.ticketConversationService.pauses(id, query);
   }
 
   @Get('attachments')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
-  attachments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.ticketConversationService.attachments(id, query, request.user);
+  attachments(@Param('ticketId', ParseUUIDPipe) id: string, @Query() query: PageQueryDto) {
+    return this.ticketConversationService.attachments(id, query);
   }
 
   @Post('attachments')
@@ -81,9 +75,8 @@ export class TicketConversationController {
     @Param('ticketId', ParseUUIDPipe) id: string,
     @Body() uploadTicketAttachmentDto: UploadTicketAttachmentDto,
     @UploadedFile() file: FilePayload | undefined,
-    @Req() request: AuthenticatedRequest,
   ) {
-    return this.ticketConversationService.upload(id, uploadTicketAttachmentDto.commentId, file, request.user);
+    return this.ticketConversationService.upload(id, uploadTicketAttachmentDto.commentId, file);
   }
 
   @Get('attachments/:attachmentId/download')
@@ -91,10 +84,9 @@ export class TicketConversationController {
   async download(
     @Param('ticketId', ParseUUIDPipe) id: string,
     @Param('attachmentId', ParseUUIDPipe) attachmentId: string,
-    @Req() request: AuthenticatedRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const file = await this.ticketConversationService.download(id, attachmentId, request.user);
+    const file = await this.ticketConversationService.download(id, attachmentId);
     // Control characters cannot be included in HTTP header values.
     // eslint-disable-next-line no-control-regex
     const name = file.originalName.replace(/[\\/\x00-\x1f\x7f]/g, '_');

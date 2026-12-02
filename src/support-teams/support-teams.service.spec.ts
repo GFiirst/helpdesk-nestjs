@@ -1,15 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { DataSource, EntityManager, Repository } from 'typeorm';
-import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
 import { CatalogQueryDto } from 'src/common/dto/page-query.dto';
-import { User } from 'src/users/entity/user.entity';
 import { SupportTeam } from './entities/support-team.entity';
 import { SupportTeamMember } from './entities/support-team-member.entity';
 import { SupportTeamsService } from './support-teams.service';
 
 describe('Support team rules', () => {
-  const user = { id: 'actor' } as User;
   let service: SupportTeamsService;
   const findOne = jest.fn();
   const findOneBy = jest.fn();
@@ -25,7 +23,7 @@ describe('Support team rules', () => {
       {} as Repository<SupportTeam>,
       {} as Repository<SupportTeamMember>,
       { transaction: (operation: (manager: EntityManager) => Promise<unknown>) => operation(manager) } as unknown as DataSource,
-      { createForUser: () => ({ can }) } as unknown as CaslAbilityFactory,
+      { can } as unknown as CurrentUserService,
     );
   });
 
@@ -35,7 +33,7 @@ describe('Support team rules', () => {
 
   it('does not expose inactive teams without administrative permission', async () => {
     can.mockReturnValue(false);
-    await expect(service.findAll(plainToInstance(CatalogQueryDto, { isActive: false }), user)).rejects.toThrow(ForbiddenException);
+    await expect(service.findAll(plainToInstance(CatalogQueryDto, { isActive: false }))).rejects.toThrow(ForbiddenException);
   });
 
   it('keeps a member while nonterminal tickets are assigned', async () => {

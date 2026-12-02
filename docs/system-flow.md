@@ -43,6 +43,14 @@ O acesso usa as permissões concedidas ao papel, não somente seu nome. `ticket_
 
 Listagens usam `page=1` e `pageSize=20` por padrão, com tamanho máximo de 100, e retornam `items`, `page`, `pageSize`, `totalItems` e `totalPages`. Filtros de autorização, conteúdo interno e atraso são aplicados antes da paginação. Equipes, categorias e políticas também têm consulta individual por identificador; apenas administradores do respectivo catálogo consultam inativos.
 
+### Contexto do usuário e visibilidade
+
+`CurrentUserService`, em `src/auth/current-user`, tem escopo de requisição. Ele fornece `userId`, `branchIds`, `teamIds`, `ability`, `isAdmin`, `can` e `require`, usando exclusivamente o usuário validado pelo `AuthGuard`. A autenticação carrega papéis, permissões, filiais e vínculos de equipe do banco a cada requisição. Os services de atendimento e catálogos recebem esse contexto por injeção; os controllers mantêm `@CheckPolicies` e não precisam repassar `request.user`.
+
+`TicketVisibilityService.apply` acrescenta o escopo autorizado às consultas antes dos filtros do cliente, contagem e paginação. O mesmo service verifica o acesso por identificador e a participação como suporte, incluindo a leitura de notas internas, histórico e anexos. Pertencer à equipe e à filial são condições conjuntas para atendentes; gestores consultam filas das próprias filiais. O solicitante conserva a consulta dos próprios chamados.
+
+O contexto de uma requisição não é compartilhado com outra. Mudanças de permissões, filial ou equipe passam a valer na próxima autenticação da requisição. O encerramento automático usa `TicketAutoCloseService` e `TicketClosureService`, independentes do contexto HTTP, e continua registrando o ator do sistema como nulo.
+
 ## Preparação do atendimento
 
 Antes de usar o fluxo de chamados, um administrador cadastra as equipes, vincula os atendentes e organiza as categorias. Uma categoria pode ter uma equipe padrão, usada como sugestão na abertura.

@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { DataSource, EntityManager, Repository } from 'typeorm';
-import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
 import { CatalogQueryDto } from 'src/common/dto/page-query.dto';
 import { TicketCategory } from 'src/tickets/entities/ticket-category.entity';
 import { CreateSlaPolicyDto } from 'src/sla/dto/create-sla-policy.dto';
@@ -44,7 +44,7 @@ describe('Category hierarchy', () => {
     const service = new TicketCategoriesService(
       {} as Repository<TicketCategory>,
       { transaction: (operation: (manager: EntityManager) => Promise<unknown>) => operation(manager) } as unknown as DataSource,
-      {} as CaslAbilityFactory,
+      {} as CurrentUserService,
     );
     await expect(service.update('child', { parentId: 'parent' })).rejects.toThrow(ConflictException);
     expect(save).not.toHaveBeenCalled();

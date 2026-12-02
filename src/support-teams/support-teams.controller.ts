@@ -1,8 +1,7 @@
 import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
 import { Action } from 'src/casl/enums/casl-action';
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Req, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBody, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { AuthenticatedRequest } from 'src/auth/interfaces/auth-request.interface';
 import { CatalogQueryDto, PageQueryDto } from 'src/common/dto/page-query.dto';
 import { SupportTeamsService } from './support-teams.service';
 import { CreateSupportTeamDto } from './dto/create-support-team.dto';
@@ -16,14 +15,14 @@ export class SupportTeamsController {
 
   @Get()
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'support_team'))
-  findAll(@Query() query: CatalogQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.supportTeamsService.findAll(query, request.user);
+  findAll(@Query() query: CatalogQueryDto) {
+    return this.supportTeamsService.findAll(query);
   }
 
   @Get(':teamId')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'support_team'))
-  findOne(@Param('teamId', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
-    return this.supportTeamsService.findOne(id, request.user);
+  findOne(@Param('teamId', ParseUUIDPipe) id: string) {
+    return this.supportTeamsService.findOne(id);
   }
 
   @Post()
@@ -42,8 +41,8 @@ export class SupportTeamsController {
 
   @Get(':teamId/members')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'support_team'))
-  members(@Param('teamId', ParseUUIDPipe) teamId: string, @Query() query: PageQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.supportTeamsService.findMembers(teamId, query, request.user);
+  members(@Param('teamId', ParseUUIDPipe) teamId: string, @Query() query: PageQueryDto) {
+    return this.supportTeamsService.findMembers(teamId, query);
   }
 
   @Put(':teamId/members/:userId')

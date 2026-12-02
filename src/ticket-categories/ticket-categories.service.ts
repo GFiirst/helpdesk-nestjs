@@ -1,13 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
-import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
 import { Action } from 'src/casl/enums/casl-action';
 import { CatalogQueryDto } from 'src/common/dto/page-query.dto';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
 import { SupportTeam } from 'src/support-teams/entities/support-team.entity';
 import { TicketCategory } from 'src/tickets/entities/ticket-category.entity';
-import { User } from 'src/users/entity/user.entity';
 import { CreateTicketCategoryDto } from './dto/create-ticket-category.dto';
 import { UpdateTicketCategoryDto } from './dto/update-ticket-category.dto';
 
@@ -17,12 +16,11 @@ export class TicketCategoriesService {
     @InjectRepository(TicketCategory)
     private readonly ticketCategoriesRepository: Repository<TicketCategory>,
     private readonly dataSource: DataSource,
-    private readonly caslAbilityFactory: CaslAbilityFactory,
+    private readonly currentUserService: CurrentUserService,
   ) {}
 
-  async findAll(query: CatalogQueryDto, user: User) {
-    const ability = this.caslAbilityFactory.createForUser(user);
-    const canManage = ability.can(Action.Manage, 'manage') || ability.can(Action.Update, 'ticket_category');
+  async findAll(query: CatalogQueryDto) {
+    const canManage = this.currentUserService.can(Action.Update, 'ticket_category');
     if (query.isActive === false && !canManage) throw new ForbiddenException('Inactive categories require administration');
     const isActive = canManage ? query.isActive : true;
     const [categories, total] = await this.ticketCategoriesRepository.findAndCount({
@@ -39,11 +37,10 @@ export class TicketCategoriesService {
     );
   }
 
-  async findOne(id: string, user: User) {
+  async findOne(id: string) {
     const category = await this.ticketCategoriesRepository.findOneBy({ id });
     if (!category) throw new NotFoundException('Category not found');
-    const ability = this.caslAbilityFactory.createForUser(user);
-    if (!category.isActive && !ability.can(Action.Manage, 'manage') && !ability.can(Action.Update, 'ticket_category')) {
+    if (!category.isActive && !this.currentUserService.can(Action.Update, 'ticket_category')) {
       throw new ForbiddenException('Inactive categories require administration');
     }
     return this.toResponse(category);

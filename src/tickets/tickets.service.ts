@@ -1,8 +1,9 @@
 import { InjectRepository } from '@nestjs/typeorm';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Brackets, DataSource, EntityManager, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { Action } from 'src/casl/enums/casl-action';
-import { TicketAccessService } from 'src/tickets/ticket-access.service';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
+import { TicketVisibilityService } from './ticket-visibility.service';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
 import { Branches } from 'src/branches/branches.entity';
 import { SupportTeam } from 'src/support-teams/entities/support-team.entity';
@@ -29,20 +30,21 @@ export class TicketsService {
     @InjectRepository(Ticket)
     private readonly ticketsRepository: Repository<Ticket>,
     private readonly dataSource: DataSource,
-    private readonly ticketAccessService: TicketAccessService,
+    private readonly currentUserService: CurrentUserService,
+    private readonly ticketVisibilityService: TicketVisibilityService,
     private readonly ticketEventsService: TicketEventsService,
     private readonly ticketSlaService: TicketSlaService,
   ) {}
 
-  async create(createTicketDto: CreateTicketDto, user: User) {
+  async create(createTicketDto: CreateTicketDto) {
     return this.dataSource.transaction(async (manager) => {
-      const requesterId = createTicketDto.requesterId ?? user.id;
-      if (requesterId !== user.id) this.ticketAccessService.require(user, Action.Create, 'ticket_on_behalf');
-      await this.ticketAccessService.requireBranch(manager, user, createTicketDto.branchId);
+      const requesterId = createTicketDto.requesterId ?? this.currentUserService.userId;
+      if (requesterId !== this.currentUserService.userId) this.currentUserService.require(Action.Create, 'ticket_on_behalf');
+      this.ticketVisibilityService.requireBranch(createTicketDto.branchId);
       if (!(await manager.existsBy(Branches, { id: createTicketDto.branchId }))) throw new NotFoundException('Branch not found');
       const requester = await manager.findOne(User, { where: { id: requesterId }, relations: { branches: true } });
       if (!requester) throw new NotFoundException('Requester not found');
-      if (!this.ticketAccessService.isAdmin(user) && !requester.branches.some((branch) => branch.id === createTicketDto.branchId)) {
+      if (!this.currentUserService.isAdmin && !requester.branches.some((branch) => branch.id === createTicketDto.branchId)) {
         throw new ConflictException('Requester does not belong to this branch');
       }
       const category = createTicketDto.categoryId ? await this.category(manager, createTicketDto.categoryId) : null;
@@ -54,7 +56,7 @@ export class TicketsService {
       if (teamId) await this.team(manager, teamId, true);
       if (createTicketDto.relatedTicketId) {
         const related = await this.find(manager, createTicketDto.relatedTicketId);
-        await this.ticketAccessService.requireTicket(manager, user, related);
+        this.ticketVisibilityService.requireTicket(related);
       }
       const priority = createTicketDto.priority ?? TicketPriority.MEDIUM;
       let policy: SlaPolicy | null = null;
@@ -92,7 +94,7 @@ export class TicketsService {
       await this.ticketEventsService.record(
         manager,
         ticket,
-        user.id,
+        this.currentUserService.userId,
         TicketEventType.CREATED,
         null,
         { status: ticket.status },
@@ -100,7 +102,7 @@ export class TicketsService {
         false,
       );
       if (policy)
-        await this.ticketEventsService.record(manager, ticket, user.id, TicketEventType.SLA_APPLIED, null, {
+        await this.ticketEventsService.record(manager, ticket, this.currentUserService.userId, TicketEventType.SLA_APPLIED, null, {
           slaPolicyId: policy.id,
           slaResolutionMinutes: ticket.slaResolutionMinutes,
           slaDueAt: ticket.slaDueAt,
@@ -109,34 +111,16 @@ export class TicketsService {
     });
   }
 
-  async findAll(query: TicketQueryDto, user: User) {
+  async findAll(query: TicketQueryDto) {
     if (query.createdFrom && query.createdTo && new Date(query.createdFrom) > new Date(query.createdTo)) {
       throw new BadRequestException('createdFrom must be before createdTo');
     }
     const now = new Date();
-    const builder = this.dataSource
-      .getRepository(Ticket)
+    const builder = this.ticketsRepository
       .createQueryBuilder('ticket')
       .leftJoinAndSelect('ticket.slaPauses', 'pause', 'pause."endedAt" IS NULL')
       .setParameter('now', now);
-    if (!this.ticketAccessService.isAdmin(user)) {
-      const scope = await this.ticketAccessService.scope(this.dataSource.manager, user);
-      builder.andWhere(
-        new Brackets((where) => {
-          where.where('ticket.requesterId = :actorId', { actorId: user.id });
-          if (this.ticketAccessService.can(user, Action.Read, 'ticket_support') && scope.branches.length) {
-            if (this.ticketAccessService.can(user, Action.Manage, 'ticket_support')) {
-              where.orWhere('ticket.branchId IN (:...branches)', { branches: scope.branches });
-            } else if (scope.teams.length) {
-              where.orWhere('(ticket.branchId IN (:...branches) AND ticket.teamId IN (:...teams))', {
-                branches: scope.branches,
-                teams: scope.teams,
-              });
-            }
-          }
-        }),
-      );
-    }
+    this.ticketVisibilityService.apply(builder);
     for (const field of ['status', 'priority', 'teamId', 'assignedToId', 'requesterId', 'branchId', 'categoryId'] as const) {
       if (query[field] !== undefined) builder.andWhere(`ticket.${field} = :${field}`, { [field]: query[field] });
     }
@@ -162,16 +146,16 @@ export class TicketsService {
     );
   }
 
-  findOne(id: string, user: User) {
-    return this.withTicket(id, user, (manager, ticket) => this.response(manager, ticket), false);
+  findOne(id: string) {
+    return this.withTicket(id, (manager, ticket) => this.response(manager, ticket), false);
   }
 
-  update(id: string, updateTicketDto: UpdateTicketDto, user: User) {
+  update(id: string, updateTicketDto: UpdateTicketDto) {
     this.requireChanges(updateTicketDto);
-    return this.withTicket(id, user, async (manager, ticket) => {
+    return this.withTicket(id, async (manager, ticket) => {
       this.requireMutable(ticket);
-      if (ticket.requesterId !== user.id || ticket.status !== TicketStatus.OPEN)
-        await this.ticketAccessService.requireSupport(manager, user, ticket);
+      if (ticket.requesterId !== this.currentUserService.userId || ticket.status !== TicketStatus.OPEN)
+        this.ticketVisibilityService.requireSupport(ticket);
       if (updateTicketDto.categoryId) await this.category(manager, updateTicketDto.categoryId);
       const previousCategory = ticket.categoryId;
       if (updateTicketDto.title !== undefined) ticket.title = updateTicketDto.title;
@@ -182,7 +166,7 @@ export class TicketsService {
         await this.ticketEventsService.record(
           manager,
           ticket,
-          user.id,
+          this.currentUserService.userId,
           TicketEventType.CATEGORY_CHANGED,
           { categoryId: previousCategory },
           { categoryId: ticket.categoryId },
@@ -191,10 +175,10 @@ export class TicketsService {
     });
   }
 
-  assign(id: string, ticketAssignmentDto: TicketAssignmentDto, user: User) {
+  assign(id: string, ticketAssignmentDto: TicketAssignmentDto) {
     this.requireChanges(ticketAssignmentDto);
-    return this.withTicket(id, user, async (manager, ticket) => {
-      await this.ticketAccessService.requireSupport(manager, user, ticket);
+    return this.withTicket(id, async (manager, ticket) => {
+      this.ticketVisibilityService.requireSupport(ticket);
       this.requireMutable(ticket);
       const oldTeamId = ticket.teamId;
       const oldAssigneeId = ticket.assignedToId;
@@ -208,17 +192,24 @@ export class TicketsService {
       ticket.teamId = teamId;
       ticket.assignedToId = assignedToId;
       if (!assignedToId && [TicketStatus.IN_PROGRESS, TicketStatus.PENDING].includes(ticket.status)) {
-        await this.ticketSlaService.close(manager, ticket, user.id, new Date(), true);
+        await this.ticketSlaService.close(manager, ticket, this.currentUserService.userId, new Date(), true);
         ticket.pendingReason = null;
-        await this.ticketEventsService.status(manager, ticket, user.id, TicketStatus.OPEN);
+        await this.ticketEventsService.status(manager, ticket, this.currentUserService.userId, TicketStatus.OPEN);
       }
       if (oldTeamId !== teamId)
-        await this.ticketEventsService.record(manager, ticket, user.id, TicketEventType.TEAM_CHANGED, { teamId: oldTeamId }, { teamId });
+        await this.ticketEventsService.record(
+          manager,
+          ticket,
+          this.currentUserService.userId,
+          TicketEventType.TEAM_CHANGED,
+          { teamId: oldTeamId },
+          { teamId },
+        );
       if (oldAssigneeId !== assignedToId)
         await this.ticketEventsService.record(
           manager,
           ticket,
-          user.id,
+          this.currentUserService.userId,
           TicketEventType.ASSIGNEE_CHANGED,
           { assignedToId: oldAssigneeId },
           { assignedToId },
@@ -228,9 +219,9 @@ export class TicketsService {
     });
   }
 
-  priority(id: string, changeTicketPriorityDto: ChangeTicketPriorityDto, user: User) {
-    return this.withTicket(id, user, async (manager, ticket) => {
-      await this.ticketAccessService.requireSupport(manager, user, ticket);
+  priority(id: string, changeTicketPriorityDto: ChangeTicketPriorityDto) {
+    return this.withTicket(id, async (manager, ticket) => {
+      this.ticketVisibilityService.requireSupport(ticket);
       this.requireMutable(ticket);
       const previous = ticket.priority;
       ticket.priority = changeTicketPriorityDto.priority;
@@ -239,7 +230,7 @@ export class TicketsService {
         await this.ticketEventsService.record(
           manager,
           ticket,
-          user.id,
+          this.currentUserService.userId,
           TicketEventType.PRIORITY_CHANGED,
           { priority: previous },
           { priority: ticket.priority },
@@ -250,10 +241,10 @@ export class TicketsService {
     });
   }
 
-  async withTicket<T>(id: string, user: User, operation: (manager: EntityManager, ticket: Ticket) => Promise<T>, lock = true): Promise<T> {
+  async withTicket<T>(id: string, operation: (manager: EntityManager, ticket: Ticket) => Promise<T>, lock = true): Promise<T> {
     return this.dataSource.transaction(async (manager) => {
       const ticket = await this.find(manager, id, lock);
-      await this.ticketAccessService.requireTicket(manager, user, ticket);
+      this.ticketVisibilityService.requireTicket(ticket);
       return operation(manager, ticket);
     });
   }

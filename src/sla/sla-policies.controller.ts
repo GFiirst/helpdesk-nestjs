@@ -1,8 +1,7 @@
 import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
 import { Action } from 'src/casl/enums/casl-action';
-import { Body, Controller, Get, Param, ParseUUIDPipe, Req, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBody, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { AuthenticatedRequest } from 'src/auth/interfaces/auth-request.interface';
 import { SlaPoliciesService } from './sla-policies.service';
 import { CreateSlaPolicyDto } from './dto/create-sla-policy.dto';
 import { UpdateSlaPolicyDto } from './dto/update-sla-policy.dto';
@@ -16,14 +15,14 @@ export class SlaPoliciesController {
 
   @Get()
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'sla_policy'))
-  findAll(@Query() query: SlaPolicyQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.slaPoliciesService.findAll(query, request.user);
+  findAll(@Query() query: SlaPolicyQueryDto) {
+    return this.slaPoliciesService.findAll(query);
   }
 
   @Get(':policyId')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'sla_policy'))
-  findOne(@Param('policyId', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
-    return this.slaPoliciesService.findOne(id, request.user);
+  findOne(@Param('policyId', ParseUUIDPipe) id: string) {
+    return this.slaPoliciesService.findOne(id);
   }
 
   @Post()

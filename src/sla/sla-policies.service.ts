@@ -1,10 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, FindOptionsWhere, QueryFailedError, Repository } from 'typeorm';
-import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
 import { Action } from 'src/casl/enums/casl-action';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
-import { User } from 'src/users/entity/user.entity';
 import { SlaPolicy } from './entities/sla-policy.entity';
 import { CreateSlaPolicyDto } from './dto/create-sla-policy.dto';
 import { UpdateSlaPolicyDto } from './dto/update-sla-policy.dto';
@@ -16,12 +15,11 @@ export class SlaPoliciesService {
     @InjectRepository(SlaPolicy)
     private readonly slaPoliciesRepository: Repository<SlaPolicy>,
     private readonly dataSource: DataSource,
-    private readonly caslAbilityFactory: CaslAbilityFactory,
+    private readonly currentUserService: CurrentUserService,
   ) {}
 
-  async findAll(query: SlaPolicyQueryDto, user: User) {
-    const ability = this.caslAbilityFactory.createForUser(user);
-    const canManage = ability.can(Action.Manage, 'manage') || ability.can(Action.Update, 'sla_policy');
+  async findAll(query: SlaPolicyQueryDto) {
+    const canManage = this.currentUserService.can(Action.Update, 'sla_policy');
     if (query.isActive === false && !canManage) throw new ForbiddenException('Inactive SLA policies require administration');
     const where: FindOptionsWhere<SlaPolicy> = {};
     const isActive = canManage ? query.isActive : true;
@@ -41,11 +39,10 @@ export class SlaPoliciesService {
     );
   }
 
-  async findOne(id: string, user: User) {
+  async findOne(id: string) {
     const policy = await this.slaPoliciesRepository.findOneBy({ id });
     if (!policy) throw new NotFoundException('SLA policy not found');
-    const ability = this.caslAbilityFactory.createForUser(user);
-    if (!policy.isActive && !ability.can(Action.Manage, 'manage') && !ability.can(Action.Update, 'sla_policy')) {
+    if (!policy.isActive && !this.currentUserService.can(Action.Update, 'sla_policy')) {
       throw new ForbiddenException('Inactive SLA policies require administration');
     }
     return this.toResponse(policy);

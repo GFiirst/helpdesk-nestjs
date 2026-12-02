@@ -1,8 +1,7 @@
 import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
 import { Action } from 'src/casl/enums/casl-action';
-import { Body, Controller, Get, Param, ParseUUIDPipe, Req, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBody, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { AuthenticatedRequest } from 'src/auth/interfaces/auth-request.interface';
 import { CatalogQueryDto } from 'src/common/dto/page-query.dto';
 import { TicketCategoriesService } from './ticket-categories.service';
 import { CreateTicketCategoryDto } from './dto/create-ticket-category.dto';
@@ -16,14 +15,14 @@ export class TicketCategoriesController {
 
   @Get()
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket_category'))
-  findAll(@Query() query: CatalogQueryDto, @Req() request: AuthenticatedRequest) {
-    return this.ticketCategoriesService.findAll(query, request.user);
+  findAll(@Query() query: CatalogQueryDto) {
+    return this.ticketCategoriesService.findAll(query);
   }
 
   @Get(':categoryId')
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket_category'))
-  findOne(@Param('categoryId', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
-    return this.ticketCategoriesService.findOne(id, request.user);
+  findOne(@Param('categoryId', ParseUUIDPipe) id: string) {
+    return this.ticketCategoriesService.findOne(id);
   }
 
   @Post()

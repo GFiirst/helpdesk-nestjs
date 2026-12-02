@@ -3,8 +3,8 @@ import { EntityManager, FindOptionsWhere } from 'typeorm';
 import { Action } from 'src/casl/enums/casl-action';
 import { PageQueryDto } from 'src/common/dto/page-query.dto';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
-import { TicketAccessService } from 'src/tickets/ticket-access.service';
-import { User } from 'src/users/entity/user.entity';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
+import { TicketVisibilityService } from './ticket-visibility.service';
 import { FileStorageService } from 'src/upload/file-storage.service';
 import { UploadedFile } from 'src/upload/uploaded-file.interface';
 import { TicketComment } from './entities/ticket-comment.entity';
@@ -25,17 +25,17 @@ export class TicketConversationService {
 
   constructor(
     private readonly ticketsService: TicketsService,
-    private readonly ticketAccessService: TicketAccessService,
+    private readonly currentUserService: CurrentUserService,
+    private readonly ticketVisibilityService: TicketVisibilityService,
     private readonly ticketWorkflowService: TicketWorkflowService,
     private readonly fileStorageService: FileStorageService,
   ) {}
 
-  comments(id: string, query: PageQueryDto, user: User) {
+  comments(id: string, query: PageQueryDto) {
     return this.ticketsService.withTicket(
       id,
-      user,
       async (manager, ticket) => {
-        const internal = await this.canReadInternal(manager, user, ticket);
+        const internal = this.ticketVisibilityService.canReadInternal(ticket);
         const [items, total] = await manager.findAndCount(TicketComment, {
           where: { ticketId: id, ...(!internal ? { isInternal: false } : {}) },
           order: { createdAt: 'ASC', id: 'ASC' },
@@ -53,40 +53,39 @@ export class TicketConversationService {
     );
   }
 
-  addComment(id: string, createTicketCommentDto: CreateTicketCommentDto, user: User) {
-    return this.ticketsService.withTicket(id, user, async (manager, ticket) => {
+  addComment(id: string, createTicketCommentDto: CreateTicketCommentDto) {
+    return this.ticketsService.withTicket(id, async (manager, ticket) => {
       this.ticketsService.requireMutable(ticket);
       if (createTicketCommentDto.isInternal) {
-        this.ticketAccessService.require(user, Action.Create, 'ticket_internal');
-        await this.ticketAccessService.requireSupport(manager, user, ticket);
+        this.currentUserService.require(Action.Create, 'ticket_internal');
+        this.ticketVisibilityService.requireSupport(ticket);
       }
       const comment = await manager.save(
         TicketComment,
         manager.create(TicketComment, {
           ticketId: id,
-          authorId: user.id,
+          authorId: this.currentUserService.userId,
           content: createTicketCommentDto.content,
           isInternal: createTicketCommentDto.isInternal ?? false,
         }),
       );
       if (
         !comment.isInternal &&
-        user.id === ticket.requesterId &&
+        this.currentUserService.userId === ticket.requesterId &&
         ticket.status === TicketStatus.PENDING &&
         ticket.pendingReason === TicketPendingReason.AWAITING_REQUESTER
       ) {
-        await this.ticketWorkflowService.resumeInTransaction(manager, ticket, user.id);
+        await this.ticketWorkflowService.resumeInTransaction(manager, ticket, this.currentUserService.userId);
       }
       return this.commentResponse(comment);
     });
   }
 
-  history(id: string, query: HistoryQueryDto, user: User) {
+  history(id: string, query: HistoryQueryDto) {
     return this.ticketsService.withTicket(
       id,
-      user,
       async (manager, ticket) => {
-        const internal = await this.canReadInternal(manager, user, ticket);
+        const internal = this.ticketVisibilityService.canReadInternal(ticket);
         const where: FindOptionsWhere<TicketHistory> = { ticketId: id, ...(!internal ? { isInternal: false } : {}) };
         if (query.eventType) where.eventType = query.eventType;
         const [items, total] = await manager.findAndCount(TicketHistory, {
@@ -101,10 +100,9 @@ export class TicketConversationService {
     );
   }
 
-  pauses(id: string, query: PageQueryDto, user: User) {
+  pauses(id: string, query: PageQueryDto) {
     return this.ticketsService.withTicket(
       id,
-      user,
       async (manager) => {
         const [items, total] = await manager.findAndCount(TicketSlaPause, {
           where: { ticketId: id },
@@ -118,12 +116,11 @@ export class TicketConversationService {
     );
   }
 
-  attachments(id: string, query: PageQueryDto, user: User) {
+  attachments(id: string, query: PageQueryDto) {
     return this.ticketsService.withTicket(
       id,
-      user,
       async (manager, ticket) => {
-        const internal = await this.canReadInternal(manager, user, ticket);
+        const internal = this.ticketVisibilityService.canReadInternal(ticket);
         const builder = manager
           .getRepository(TicketAttachment)
           .createQueryBuilder('attachment')
@@ -148,14 +145,14 @@ export class TicketConversationService {
     );
   }
 
-  async upload(id: string, commentId: string | undefined, file: UploadedFile | undefined, user: User) {
+  async upload(id: string, commentId: string | undefined, file: UploadedFile | undefined) {
     if (!file) throw new BadRequestException('File is required');
     if (file.originalname.length > 255 || file.mimetype.length > 150) throw new BadRequestException('File metadata is too long');
     let storageName: string | undefined;
     try {
-      return await this.ticketsService.withTicket(id, user, async (manager, ticket) => {
+      return await this.ticketsService.withTicket(id, async (manager, ticket) => {
         this.ticketsService.requireMutable(ticket);
-        if (commentId) await this.requireComment(manager, ticket, commentId, user);
+        if (commentId) await this.requireComment(manager, ticket, commentId);
         const stored = await this.fileStorageService.save(file);
         storageName = stored.storageName;
         const attachment = await manager.save(
@@ -163,7 +160,7 @@ export class TicketConversationService {
           manager.create(TicketAttachment, {
             ticketId: id,
             commentId: commentId ?? null,
-            uploadedById: user.id,
+            uploadedById: this.currentUserService.userId,
             originalName: stored.originalName,
             storageKey: stored.storageName,
             mimeType: stored.mimeType,
@@ -185,14 +182,13 @@ export class TicketConversationService {
     }
   }
 
-  download(id: string, attachmentId: string, user: User) {
+  download(id: string, attachmentId: string) {
     return this.ticketsService.withTicket(
       id,
-      user,
       async (manager, ticket) => {
         const attachment = await manager.findOneBy(TicketAttachment, { id: attachmentId, ticketId: id });
         if (!attachment) throw new NotFoundException('Attachment not found');
-        if (attachment.commentId) await this.requireComment(manager, ticket, attachment.commentId, user);
+        if (attachment.commentId) await this.requireComment(manager, ticket, attachment.commentId);
         try {
           return { content: await this.fileStorageService.read(attachment.storageKey), originalName: attachment.originalName };
         } catch (error) {
@@ -205,19 +201,12 @@ export class TicketConversationService {
     );
   }
 
-  private async requireComment(manager: EntityManager, ticket: Ticket, id: string, user: User) {
+  private async requireComment(manager: EntityManager, ticket: Ticket, id: string) {
     const comment = await manager.findOneBy(TicketComment, { id, ticketId: ticket.id });
     if (!comment) throw new NotFoundException('Comment not found in this ticket');
-    if (comment.isInternal && !(await this.canReadInternal(manager, user, ticket)))
+    if (comment.isInternal && !this.ticketVisibilityService.canReadInternal(ticket))
       throw new ForbiddenException('Internal comment requires support access');
     return comment;
-  }
-
-  private async canReadInternal(manager: EntityManager, user: User, ticket: Ticket) {
-    return (
-      this.ticketAccessService.can(user, Action.Read, 'ticket_internal') &&
-      (await this.ticketAccessService.isSupport(manager, user, ticket))
-    );
   }
 
   private commentResponse(comment: TicketComment) {

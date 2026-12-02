@@ -24,7 +24,3 @@ export interface AuthRequest extends Request {
   credential?: Credential;
   refreshToken?: RefreshToken;
 }
-
-export interface AuthenticatedRequest extends AuthRequest {
-  user: User;
-}

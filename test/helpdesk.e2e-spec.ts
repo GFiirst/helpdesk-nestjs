@@ -59,6 +59,11 @@ describe('Helpdesk routes (e2e)', () => {
   let requester: string;
   let outsider: string;
   let agent: string;
+  let managerCookie: string;
+  let unassignedAgent: string;
+  let crossBranchAgent: string;
+  let crossBranchUser: User;
+  let otherBranch: Branches;
   let agentUser: User;
   let requesterUser: User;
   let branch: Branches;
@@ -82,7 +87,7 @@ describe('Helpdesk routes (e2e)', () => {
     source = app.get(DataSource);
     const manager = source.manager;
     branch = await manager.save(Branches, manager.create(Branches, { name: `Branch ${label}` }));
-    const otherBranch = await manager.save(Branches, manager.create(Branches, { name: `Other ${label}` }));
+    otherBranch = await manager.save(Branches, manager.create(Branches, { name: `Other ${label}` }));
     const jwt = app.get(JwtService);
     async function account(roleName: UserRoles, userBranch: Branches) {
       let role = await manager.findOneBy(Roles, { role: roleName });
@@ -114,6 +119,11 @@ describe('Helpdesk routes (e2e)', () => {
     const support = await account(UserRoles.AGENT, branch);
     agent = support.cookie;
     agentUser = support.user;
+    managerCookie = (await account(UserRoles.MANAGER, branch)).cookie;
+    unassignedAgent = (await account(UserRoles.AGENT, branch)).cookie;
+    const crossBranch = await account(UserRoles.AGENT, otherBranch);
+    crossBranchAgent = crossBranch.cookie;
+    crossBranchUser = crossBranch.user;
   });
 
   afterAll(async () => {
@@ -221,10 +231,63 @@ describe('Helpdesk routes (e2e)', () => {
     await request(http).get(`/tickets/${ticketId}`).set('Cookie', agent).expect(200);
   });
 
+  it('requires both branch and team scope for agents and limits managers to their branches', async () => {
+    await request(http).put(`/support-teams/${teamId}/members/${crossBranchUser.id}`).set('Cookie', admin).expect(200);
+    await request(http).get(`/tickets/${ticketId}`).set('Cookie', managerCookie).expect(200);
+    for (const cookie of [unassignedAgent, crossBranchAgent]) {
+      await request(http).get(`/tickets/${ticketId}`).set('Cookie', cookie).expect(403);
+      const filtered = await request(http).get(`/tickets?teamId=${teamId}&branchId=${branch.id}`).set('Cookie', cookie).expect(200);
+      expect((filtered.body as Page<TicketResponse>).totalItems).toBe(0);
+    }
+    const foreign = await request(http)
+      .post('/tickets')
+      .set('Cookie', admin)
+      .send({ title: 'Another branch', description: 'Details', branchId: otherBranch.id, requesterId: crossBranchUser.id, teamId })
+      .expect(201);
+    const foreignId = (foreign.body as TicketResponse).id;
+    await request(http).get(`/tickets/${foreignId}`).set('Cookie', managerCookie).expect(403);
+    const managerPage = await request(http).get(`/tickets?branchId=${otherBranch.id}`).set('Cookie', managerCookie).expect(200);
+    expect((managerPage.body as Page<TicketResponse>).totalItems).toBe(0);
+    await request(http).get(`/tickets/${foreignId}`).set('Cookie', admin).expect(200);
+  });
+
+  it('refreshes team scope on the next request after membership changes', async () => {
+    await request(http).delete(`/support-teams/${teamId}/members/${agentUser.id}`).set('Cookie', admin).expect(204);
+    try {
+      await request(http).get(`/tickets/${ticketId}`).set('Cookie', agent).expect(403);
+      const hidden = await request(http).get(`/tickets?teamId=${teamId}&branchId=${branch.id}`).set('Cookie', agent).expect(200);
+      expect((hidden.body as Page<TicketResponse>).totalItems).toBe(0);
+    } finally {
+      await request(http).put(`/support-teams/${teamId}/members/${agentUser.id}`).set('Cookie', admin).expect(200);
+    }
+    await request(http).get(`/tickets/${ticketId}`).set('Cookie', agent).expect(200);
+  });
+
+  it('isolates visibility across simultaneous authenticated requests', async () => {
+    const actors = [
+      { cookie: requester, visible: true },
+      { cookie: agent, visible: true },
+      { cookie: managerCookie, visible: true },
+      { cookie: outsider, visible: false },
+      { cookie: unassignedAgent, visible: false },
+      { cookie: crossBranchAgent, visible: false },
+    ];
+    await Promise.all(
+      actors.map(async ({ cookie, visible }) => {
+        const response = await request(http).get(`/tickets?search=Network%20${label}&pageSize=1`).set('Cookie', cookie).expect(200);
+        expect((response.body as Page<TicketResponse>).totalItems).toBe(visible ? 1 : 0);
+        await request(http)
+          .get(`/tickets/${ticketId}`)
+          .set('Cookie', cookie)
+          .expect(visible ? 200 : 403);
+      }),
+    );
+  });
+
   it('checks route permissions before calling the assignment service', async () => {
     const role = await source.getRepository(Roles).findOneOrFail({ where: { role: UserRoles.AGENT }, relations: { permissions: true } });
     const permissions = [...role.permissions];
-    const assign = jest.spyOn(app.get(TicketsService), 'assign');
+    const assign = jest.spyOn(TicketsService.prototype, 'assign');
     try {
       role.permissions = permissions.filter((permission) => permission.subject !== 'ticket_assignment');
       await source.getRepository(Roles).save(role);
@@ -502,6 +565,14 @@ describe('Helpdesk routes (e2e)', () => {
         .expect(403);
       await request(http).get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`).set('Cookie', agent).expect(200);
       await request(http).get(`/tickets/${conversationId}/attachments/${publicAttachmentId}/download`).set('Cookie', outsider).expect(403);
+      for (const cookie of [unassignedAgent, crossBranchAgent]) {
+        await request(http).get(`/tickets/${conversationId}/comments`).set('Cookie', cookie).expect(403);
+        await request(http).get(`/tickets/${conversationId}/history`).set('Cookie', cookie).expect(403);
+        await request(http)
+          .get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`)
+          .set('Cookie', cookie)
+          .expect(403);
+      }
     });
 
     it('rejects missing, invalid, oversized and cross-ticket attachments', async () => {
@@ -540,6 +611,22 @@ describe('Helpdesk routes (e2e)', () => {
       await request(http).get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`).set('Cookie', agent).expect(404);
       const response = await request(http).get(`/tickets/${conversationId}/attachments`).set('Cookie', agent).expect(200);
       expect((response.body as Page<unknown>).totalItems).toBe(0);
+    });
+
+    it('keeps each authenticated author during simultaneous comment writes', async () => {
+      await Promise.all(
+        [
+          { cookie: requester, authorId: requesterUser.id },
+          { cookie: agent, authorId: agentUser.id },
+        ].map(async ({ cookie, authorId }) => {
+          const response = await request(http)
+            .post(`/tickets/${conversationId}/comments`)
+            .set('Cookie', cookie)
+            .send({ content: `Written by ${authorId}` })
+            .expect(201);
+          expect(response.body as { authorId: string }).toMatchObject({ authorId });
+        }),
+      );
     });
 
     it('leaves resolved messages out of transitions and makes terminal conversations read-only', async () => {

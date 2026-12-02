@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Not, QueryFailedError, Repository } from 'typeorm';
-import { CaslAbilityFactory } from 'src/casl/casl-ability.factory';
+import { CurrentUserService } from 'src/auth/current-user/current-user.service';
 import { Action } from 'src/casl/enums/casl-action';
 import { CatalogQueryDto, PageQueryDto } from 'src/common/dto/page-query.dto';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
@@ -21,12 +21,11 @@ export class SupportTeamsService {
     @InjectRepository(SupportTeamMember)
     private readonly supportTeamMembersRepository: Repository<SupportTeamMember>,
     private readonly dataSource: DataSource,
-    private readonly caslAbilityFactory: CaslAbilityFactory,
+    private readonly currentUserService: CurrentUserService,
   ) {}
 
-  async findAll(query: CatalogQueryDto, user: User) {
-    const ability = this.caslAbilityFactory.createForUser(user);
-    const canManage = ability.can(Action.Manage, 'manage') || ability.can(Action.Update, 'support_team');
+  async findAll(query: CatalogQueryDto) {
+    const canManage = this.currentUserService.can(Action.Update, 'support_team');
     if (query.isActive === false && !canManage) throw new ForbiddenException('Inactive teams require administration');
     const isActive = canManage ? query.isActive : true;
     const [teams, total] = await this.supportTeamsRepository.findAndCount({
@@ -43,11 +42,10 @@ export class SupportTeamsService {
     );
   }
 
-  async findOne(id: string, user: User) {
+  async findOne(id: string) {
     const team = await this.supportTeamsRepository.findOneBy({ id });
     if (!team) throw new NotFoundException('Team not found');
-    const ability = this.caslAbilityFactory.createForUser(user);
-    if (!team.isActive && !ability.can(Action.Manage, 'manage') && !ability.can(Action.Update, 'support_team')) {
+    if (!team.isActive && !this.currentUserService.can(Action.Update, 'support_team')) {
       throw new ForbiddenException('Inactive teams require administration');
     }
     return this.toResponse(team);
@@ -90,8 +88,8 @@ export class SupportTeamsService {
     }
   }
 
-  async findMembers(teamId: string, query: PageQueryDto, user: User) {
-    await this.findOne(teamId, user);
+  async findMembers(teamId: string, query: PageQueryDto) {
+    await this.findOne(teamId);
     const [members, total] = await this.supportTeamMembersRepository
       .createQueryBuilder('member')
       .innerJoinAndSelect('member.user', 'user')
