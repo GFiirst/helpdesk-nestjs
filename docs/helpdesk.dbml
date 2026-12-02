@@ -312,8 +312,11 @@ Table ticket_attachment {
   originalName varchar(255) [not null]
   storageKey varchar(500) [not null]
   mimeType varchar(150) [not null]
+  extension varchar(20) [not null, note: 'Extensão validada em minúsculas, sem ponto, como pdf ou png. Registros legados sem extensão identificável usam string vazia.']
   size bigint [not null]
   createdAt timestamptz [not null]
+  updatedAt timestamptz [not null]
+  deletedAt timestamptz
 
   indexes {
     ticketId

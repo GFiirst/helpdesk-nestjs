@@ -1,14 +1,12 @@
-import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import { BaseEntity } from 'src/database/base-entity';
 import { User } from 'src/users/entity/user.entity';
 import { Ticket } from './ticket.entity';
 import { TicketComment } from './ticket-comment.entity';
 
 @Entity('ticket_attachment')
 @Check('CHK_ticket_attachment_nonnegative_size', '"size" >= 0')
-export class TicketAttachment {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
-
+export class TicketAttachment extends BaseEntity {
   @Index()
   @Column({ type: 'uuid' })
   ticketId: string;
@@ -44,9 +42,9 @@ export class TicketAttachment {
   @Column({ length: 150 })
   mimeType: string;
 
+  @Column({ length: 20 })
+  extension: string;
+
   @Column({ type: 'bigint' })
   size: string;
-
-  @CreateDateColumn({ type: 'timestamptz' })
-  createdAt: Date;
 }

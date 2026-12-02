@@ -1,0 +1,206 @@
+# Fluxo de atendimento do helpdesk
+
+O atendimento começa com a abertura de um chamado, passa pela fila de uma equipe e termina quando a solução é confirmada. Este guia explica quem participa, como os estados mudam e como o prazo de SLA acompanha o atendimento.
+
+Autenticação, filiais e saúde da API já têm endpoints. As entidades de atendimento estão implementadas; as operações de chamados, equipes, categorias e SLA descritas aqui são o fluxo planejado no [OpenAPI](openapi.yaml), marcado com `x-implementation-status: planned`. Os relacionamentos estão na [DBML](helpdesk.dbml).
+
+## Pessoas e organização
+
+| Conceito          | Responsabilidade                               | Exemplo                                       |
+| ----------------- | ---------------------------------------------- | --------------------------------------------- |
+| Solicitante       | Pessoa que precisa de ajuda                    | Ana abriu o chamado                           |
+| Atendente         | Pessoa responsável pelo atendimento atual      | Bruno assumiu o chamado                       |
+| Equipe            | Fila e grupo de atendentes                     | Infraestrutura                                |
+| Filial            | Unidade que recebe o atendimento               | Centro                                        |
+| Departamento      | Setor da pessoa, compartilhado entre filiais   | Financeiro                                    |
+| Categoria         | Assunto do chamado; pode sugerir uma equipe    | Rede                                          |
+| Papel e permissão | Definem quais operações a pessoa pode executar | Criar usuário, encaminhar ou resolver chamado |
+
+Uma pessoa pode ser solicitante em um chamado e atendente em outro. Pertencer a uma equipe não concede, sozinho, acesso aos chamados: a operação também precisa de autorização. Departamento e filial não são a equipe de suporte.
+
+## Acesso ao sistema
+
+1. Um usuário autorizado cria a conta em `POST /auth/sign-up`, informando nome, e-mail, senha e filiais.
+2. A pessoa entra por `POST /auth/login`. A API envia os cookies HttpOnly `access_token` e `refresh_token`.
+3. O cliente envia os cookies nas próximas requisições. `GET /auth/validate` permite consultar o usuário autenticado.
+4. Quando o acesso expira, `POST /auth/refresh` usa o cookie de renovação para emitir outro acesso. Se a sessão não puder ser renovada, é necessário entrar novamente.
+5. `POST /auth/logout` revoga a sessão atual e limpa os cookies.
+
+A criação de conta exige permissão; não é um cadastro público. Recuperação e troca de senha usam `POST /auth/forgot-password` e `POST /auth/reset-password`.
+
+## Preparação do atendimento
+
+Antes de usar o fluxo de chamados, um administrador cadastra as equipes, vincula os atendentes e organiza as categorias. Uma categoria pode ter uma equipe padrão, usada como sugestão na abertura.
+
+O administrador também pode cadastrar políticas de SLA, como “Alta prioridade com solução em oito horas”. SLA é opcional: um chamado pode ser aberto sem prazo combinado.
+
+| Cadastro           | Rotas planejadas                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Equipes            | `GET /support-teams`, `POST /support-teams`, `PATCH /support-teams/{teamId}`                                                             |
+| Membros            | `GET /support-teams/{teamId}/members`, `PUT /support-teams/{teamId}/members/{userId}`, `DELETE /support-teams/{teamId}/members/{userId}` |
+| Categorias         | `GET /ticket-categories`, `POST /ticket-categories`, `PATCH /ticket-categories/{categoryId}`                                             |
+| Políticas de prazo | `GET /sla-policies`, `POST /sla-policies`, `PATCH /sla-policies/{policyId}`                                                              |
+
+`isActive=false` impede novas utilizações do cadastro; `deletedAt` representa exclusão lógica. Vínculos de chamados antigos permanecem preservados. Alterar a equipe padrão de uma categoria não redistribui chamados existentes.
+
+## Caminho principal do chamado
+
+```mermaid
+flowchart TD
+    A[Solicitante abre chamado] --> B[Chamado aberto]
+    B --> C[Encaminhar para equipe]
+    C --> D[Definir atendente]
+    D --> E[Iniciar atendimento]
+    E --> F{Precisa aguardar algo?}
+    F -->|Sim| G[Aguardando com motivo]
+    G -->|Retomar atendimento| E
+    F -->|Não| H[Registrar e comunicar solução]
+    H --> I{Solicitante confirma?}
+    I -->|Sim| J[Encerrar chamado]
+    I -->|Problema continua| K[Reabrir com justificativa]
+    K --> E
+    H -->|Prazo de encerramento automático, se configurado| J
+```
+
+### Abertura
+
+O solicitante informa título, descrição e filial em `POST /tickets`. Categoria, equipe, prioridade e política de SLA podem ser informadas conforme a autorização. Sem prioridade explícita, o valor inicial é `medium`.
+
+O chamado nasce em `open`. A equipe pode vir da categoria ou ser escolhida explicitamente. Ainda não é necessário ter atendente. A filial fica registrada no chamado e não muda quando a pessoa muda de filial.
+
+Exemplo de corpo da abertura, com identificadores ilustrativos de cadastros existentes:
+
+```json
+{
+  "title": "Computador sem acesso à rede",
+  "description": "Não consigo acessar os sistemas internos desde esta manhã.",
+  "branchId": "11111111-1111-4111-8111-111111111111",
+  "categoryId": "22222222-2222-4222-8222-222222222222",
+  "priority": "high",
+  "slaPolicyId": "33333333-3333-4333-8333-333333333333"
+}
+```
+
+Omitir `slaPolicyId` cria o chamado sem SLA. Abrir em nome de outra pessoa, usando `requesterId`, exige permissão específica.
+
+### Encaminhamento e início
+
+Um operador autorizado usa `PATCH /tickets/{ticketId}/assignment` para escolher equipe e atendente. O atendente deve pertencer à equipe. Assumir o chamado significa informar o próprio identificador como responsável; iniciar o trabalho é outra operação, `POST /tickets/{ticketId}/start`.
+
+O início exige equipe e atendente válidos e muda o estado para `in_progress`. Encaminhar para uma equipe sem definir atendente mantém o chamado na fila.
+
+Se uma transferência remover o atendente de um chamado em andamento ou em espera, o chamado volta para `open`. Eventual pausa por espera do solicitante termina e ajusta o prazo. A troca de responsável fica no histórico.
+
+### Conversa e espera
+
+Solicitante e suporte conversam em `POST /tickets/{ticketId}/comments`. Mensagens públicas são visíveis aos participantes autorizados. Notas com `isInternal=true` ficam restritas ao suporte autorizado.
+
+Quando precisa aguardar algo, o atendente usa `POST /tickets/{ticketId}/wait` com motivo e justificativa:
+
+| Motivo               | Significado                             | Pausa o SLA |
+| -------------------- | --------------------------------------- | ----------- |
+| `awaiting_requester` | Falta informação ou ação do solicitante | Sim         |
+| `awaiting_supplier`  | Depende de um fornecedor                | Não         |
+| `scheduled_work`     | Execução ficou agendada                 | Não         |
+
+O estado passa para `pending`. O suporte pode retomar por `POST /tickets/{ticketId}/resume`. Uma resposta pública do solicitante enquanto está sendo aguardado também retoma automaticamente o atendimento. Nos dois casos, o estado volta para `in_progress` e o motivo de espera é limpo.
+
+### Solução e confirmação
+
+O suporte usa `POST /tickets/{ticketId}/resolve`, informando a solução. A API deve publicar essa solução na conversa, preencher `resolvedAt` e mudar o estado para `resolved`.
+
+“Resolvido” significa que o suporte apresentou uma solução. O solicitante ainda pode:
+
+- Confirmar por `POST /tickets/{ticketId}/close`, encerrando o chamado.
+- Reabrir por `POST /tickets/{ticketId}/reopen`, explicando por que o problema continua. Suporte autorizado também pode reabrir em seu nome.
+
+Reabrir exige equipe e atendente válidos, devolve o chamado para `in_progress` e preserva a solução anterior no histórico. Uma mensagem isolada em um chamado resolvido não o reabre.
+
+Se houver prazo de encerramento automático configurado, o sistema preenche `autoCloseAt` ao resolver e pode encerrar o chamado ao atingir essa data. Esse prazo é separado do SLA de solução.
+
+### Cancelamento e nova solicitação
+
+Solicitante ou suporte autorizado pode cancelar chamados em `open`, `in_progress` ou `pending`, usando `POST /tickets/{ticketId}/cancel` com justificativa.
+
+Chamados `closed` e `cancelled` ficam somente para consulta. Uma demanda posterior usa um novo chamado, podendo informar `relatedTicketId` para apontar para o anterior.
+
+## Estados e operações
+
+| Estado atual                       | Operação                                             | Próximo estado |
+| ---------------------------------- | ---------------------------------------------------- | -------------- |
+| `open`                             | Iniciar atendimento com equipe e atendente           | `in_progress`  |
+| `in_progress`                      | Aguardar com motivo                                  | `pending`      |
+| `pending`                          | Retomar ou receber resposta do solicitante aguardado | `in_progress`  |
+| `pending`                          | Trocar motivo de espera                              | `pending`      |
+| `in_progress` ou `pending`         | Transferência que remove o atendente                 | `open`         |
+| `in_progress` ou `pending`         | Registrar solução                                    | `resolved`     |
+| `resolved`                         | Reabrir com justificativa                            | `in_progress`  |
+| `resolved`                         | Confirmar solução ou atingir encerramento automático | `closed`       |
+| `open`, `in_progress` ou `pending` | Cancelar com justificativa                           | `cancelled`    |
+
+O cliente usa as operações próprias do fluxo. `PATCH /tickets/{ticketId}` altera título, descrição e categoria; não permite mudar diretamente o estado, o responsável ou o prazo. O solicitante edita esses dados apenas em `open`; suporte autorizado pode editá-los em estados não terminais.
+
+## Prazo de SLA e pausas
+
+A política de SLA define quanto tempo há para resolver o chamado. Por exemplo, oito horas correspondem a 480 minutos corridos, contando noites, fins de semana e feriados.
+
+Na abertura, o chamado copia o prazo da política e calcula `slaDueAt`. A política deve estar ativa e corresponder à prioridade inicial. Editar a política depois ou mudar a prioridade do chamado não modifica o prazo copiado.
+
+Cada pausa pertence a um chamado, em `ticket_sla_pause`. A mesma política pode atender vários chamados, mas cada chamado tem seus próprios intervalos.
+
+```mermaid
+flowchart LR
+    P[Política de oito horas] --> A[Chamado de Ana]
+    P --> B[Chamado de Carlos]
+    A --> A1[Pausa de 11h a 13h]
+    A --> A2[Pausa aguardando confirmação]
+    B --> B1[Seus próprios períodos de pausa]
+```
+
+Uma pausa tem início em `startedAt` e fim em `endedAt`. Enquanto o fim está vazio, ela está aberta. Só pode existir uma pausa aberta por chamado com SLA.
+
+- Aguardar o solicitante abre uma pausa `awaiting_requester`. Repetir o mesmo motivo não reinicia a pausa.
+- Retomar o atendimento fecha a pausa e estende o vencimento pelo tempo parado. Isso também ocorre se o suporte resolver diretamente a partir dessa espera ou retirar a atribuição e devolver à fila.
+- Resolver abre uma pausa `awaiting_closure`, aguardando confirmação. Se reabrir, o tempo resolvido é acrescentado ao vencimento, sem reiniciar a contagem.
+- Encerrar ou cancelar fecha a pausa sem aumentar o vencimento. No encerramento, o atraso é avaliado pela data da solução, não pela data da confirmação.
+
+Sem SLA, os mesmos estados e operações continuam disponíveis, mas não são criados registros de pausa. A consulta de intervalos é `GET /tickets/{ticketId}/sla-pauses`; não há rota para editar pausas manualmente.
+
+### Exemplo de atendimento com pausa e reabertura
+
+Ana abre um chamado com prazo de oito horas. Todos os horários abaixo pertencem ao mesmo dia e fuso.
+
+| Horário | Acontecimento                                        | Vencimento                               |
+| ------- | ---------------------------------------------------- | ---------------------------------------- |
+| 09h     | Abriu o chamado                                      | 17h                                      |
+| 11h     | Suporte aguarda informação de Ana e abre pausa       | 17h, contagem suspensa                   |
+| 13h     | Ana responde; fecha pausa de duas horas              | 19h                                      |
+| 16h     | Suporte registra solução; abre pausa de confirmação  | 19h, avaliação fica em 16h               |
+| 18h     | Ana reabre; fecha pausa de confirmação de duas horas | 21h                                      |
+| 20h     | Suporte registra nova solução                        | 21h, resolvido dentro do prazo           |
+| 20h30   | Ana confirma o encerramento                          | 21h, mantém avaliação da solução das 20h |
+
+### Como identificar atraso
+
+O campo de resposta `isOverdue` é calculado conforme a situação:
+
+| Situação               | Comparação                           |
+| ---------------------- | ------------------------------------ |
+| Ativo sem pausa        | Data atual maior que `slaDueAt`      |
+| Ativo com pausa aberta | Início da pausa maior que `slaDueAt` |
+| Resolvido ou encerrado | `resolvedAt` maior que `slaDueAt`    |
+| Sem SLA ou cancelado   | `false`                              |
+
+Se um chamado já estava atrasado ao pausar, continua atrasado. Estourar o prazo sinaliza atraso e não bloqueia o atendimento.
+
+## Anexos e histórico
+
+Arquivos são enviados em `POST /tickets/{ticketId}/attachments`. Com `commentId`, o arquivo pertence à mensagem e herda sua visibilidade. Sem comentário, o arquivo fica diretamente no chamado e é visível aos participantes autorizados. Arquivos internos devem pertencer a uma nota interna.
+
+O anexo guarda nome original, MIME, extensão normalizada sem ponto (como `png`), tamanho, autor e `storageKey`. O conteúdo fica no armazenamento; `storageKey` identifica o arquivo físico e não é exposto na resposta. A entidade herda `BaseEntity`, com datas de criação, atualização e exclusão lógica. Anexos excluídos ficam fora da listagem e do download normais.
+
+O download por `GET /tickets/{ticketId}/attachments/{attachmentId}/download` verifica o acesso ao chamado e à mensagem. O arquivo não pode apontar para um comentário de outro chamado.
+
+`GET /tickets/{ticketId}/history` consulta a linha do tempo: abertura, trocas de equipe e atendente, prioridade, estados, solução, reabertura e pausas. Eventos internos e seus dados são filtrados para o solicitante. `audit_log` registra alterações técnicas; `ticket_history` explica o atendimento.
+
+A mudança do chamado, a abertura ou fechamento de uma pausa, o ajuste do vencimento e os eventos correspondentes devem ser gravados na mesma transação. Assim, uma falha não deixa o estado e o prazo divergentes, nem contabiliza uma pausa duas vezes.

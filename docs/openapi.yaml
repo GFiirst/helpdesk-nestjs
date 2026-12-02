@@ -903,7 +903,7 @@ paths:
       summary: Listar anexos visíveis
       description: >-
         Retorna metadados somente de anexos autorizados; anexos de notas internas herdam a visibilidade. Não
-        expõe storageKey.
+        expõe storageKey. Anexos com deletedAt preenchido não são disponibilizados.
       operationId: listTicketAttachments
       x-implementation-status: planned
       security:
@@ -998,7 +998,8 @@ paths:
       summary: Baixar anexo
       description: >-
         Confere chamado, visibilidade do comentário e vínculo do anexo; entrega arquivo descriptografado. A
-        chave de armazenamento não é exposta nem funciona como autorização.
+        chave de armazenamento não é exposta nem funciona como autorização. Anexos com deletedAt preenchido
+        não são disponibilizados.
       operationId: downloadTicketAttachment
       x-implementation-status: planned
       security:
@@ -2091,6 +2092,9 @@ components:
         - mimeType
         - size
         - createdAt
+        - extension
+        - updatedAt
+        - deletedAt
       properties:
         id:
           type: string
@@ -2118,6 +2122,19 @@ components:
         createdAt:
           type: string
           format: date-time
+        extension:
+          type: string
+          maxLength: 20
+          pattern: ^[a-z0-9]{0,20}$
+          example: png
+          description: Extensão validada em minúsculas e sem ponto. Legados sem extensão identificável usam string vazia.
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
     TicketHistoryEvent:
       type: object
       additionalProperties: false

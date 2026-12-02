@@ -8,6 +8,7 @@ export interface UploadedFile {
 export interface StoredFile {
   storageName: string;
   originalName: string;
+  extension: string;
   mimeType: string;
   size: number;
 }

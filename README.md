@@ -252,6 +252,7 @@ Compose exposes the API on port `4321` and PostgreSQL on host port `5433`. See [
 
 ## Technical documentation
 
+- [System workflow](docs/system-flow.md)
 - [OpenAPI contract](docs/openapi.yaml)
 - [Database reference model](docs/helpdesk.dbml)
 - [Testing guide](TESTS.md)
@@ -302,7 +303,7 @@ Returning to `open` from an active state is reserved for reassignment that clear
 
 ### Conversation, attachments and history
 
-`ticket_comment` stores public conversation and internal support notes. An attachment linked to a comment must reference the same ticket and inherits that comment’s visibility. Direct ticket attachments are visible to authorized participants; internal files must belong to an internal comment. Neither knowing a storage key nor belonging to a team is sufficient to download a file.
+`ticket_comment` stores public conversation and internal support notes. An attachment linked to a comment must reference the same ticket and inherits that comment’s visibility. Direct ticket attachments are visible to authorized participants; internal files must belong to an internal comment. Attachments inherit `BaseEntity`, including soft deletion, and store the normalized extension without a leading dot. Deleted attachments are excluded from normal listing and download. Neither knowing a storage key nor belonging to a team is sufficient to download a file.
 
 `ticket_history` stores automatic, immutable events using the `ticket_event_type` enum. Events include creation, routing, assignment, category/priority/status changes, resolution, reopening, closure, cancellation and SLA operations. A status transition has one specific event: resolving uses `resolved`, reopening uses `reopened`, closing uses `closed`, cancelling uses `cancelled`; other state changes use `status_changed`. This avoids recording the same transition twice.
 

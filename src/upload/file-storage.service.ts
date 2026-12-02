@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { FileEncryptionService } from './file-encryption.service';
 import { FileValidatorService } from './file-validator.service';
 import { StoredFile, UploadedFile } from './uploaded-file.interface';
@@ -29,6 +29,7 @@ export class FileStorageService {
     return {
       storageName,
       originalName: file.originalname,
+      extension: extname(file.originalname).slice(1).toLowerCase(),
       mimeType: file.mimetype,
       size: file.size,
     };
