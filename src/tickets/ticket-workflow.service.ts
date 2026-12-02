@@ -1,7 +1,7 @@
-import { InjectRepository } from '@nestjs/typeorm';
+import { TicketClosureService } from './ticket-closure.service';
 import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, EntityManager, LessThanOrEqual, Repository } from 'typeorm';
+import { EntityManager } from 'typeorm';
 import { TicketAccessService } from 'src/tickets/ticket-access.service';
 import { User } from 'src/users/entity/user.entity';
 import { Ticket } from './entities/ticket.entity';
@@ -18,14 +18,12 @@ import { TicketSlaService } from './ticket-sla.service';
 @Injectable()
 export class TicketWorkflowService {
   constructor(
-    @InjectRepository(Ticket)
-    private readonly ticketsRepository: Repository<Ticket>,
     private readonly ticketsService: TicketsService,
     private readonly ticketAccessService: TicketAccessService,
     private readonly ticketEventsService: TicketEventsService,
     private readonly ticketSlaService: TicketSlaService,
     private readonly configService: ConfigService,
-    private readonly dataSource: DataSource,
+    private readonly ticketClosureService: TicketClosureService,
   ) {}
 
   start(id: string, user: User) {
@@ -144,7 +142,7 @@ export class TicketWorkflowService {
     return this.ticketsService.withTicket(id, user, async (manager, ticket) => {
       if (ticket.requesterId !== user.id) throw new ForbiddenException('Only the requester can confirm the solution');
       this.requireStatus(ticket, [TicketStatus.RESOLVED]);
-      await this.closeInTransaction(manager, ticket, user.id, new Date());
+      await this.ticketClosureService.close(manager, ticket, user.id, new Date());
       return this.ticketsService.response(manager, ticket);
     });
   }
@@ -163,32 +161,6 @@ export class TicketWorkflowService {
       await manager.save(ticket);
       return this.ticketsService.response(manager, ticket);
     });
-  }
-
-  async autoClose(): Promise<void> {
-    const now = new Date();
-    const due = await this.ticketsRepository.find({
-      where: { status: TicketStatus.RESOLVED, autoCloseAt: LessThanOrEqual(now) },
-      select: { id: true },
-      order: { autoCloseAt: 'ASC' },
-      take: 100,
-    });
-    for (const { id } of due) {
-      await this.dataSource.transaction(async (manager) => {
-        const ticket = await manager.findOne(Ticket, { where: { id }, lock: { mode: 'pessimistic_write' } });
-        if (ticket?.status === TicketStatus.RESOLVED && ticket.autoCloseAt && ticket.autoCloseAt <= now) {
-          await this.closeInTransaction(manager, ticket, null, now);
-        }
-      });
-    }
-  }
-
-  private async closeInTransaction(manager: EntityManager, ticket: Ticket, actorId: string | null, now: Date) {
-    await this.ticketSlaService.close(manager, ticket, actorId, now, false);
-    ticket.closedAt = now;
-    await this.ticketEventsService.status(manager, ticket, actorId, TicketStatus.CLOSED);
-    await this.ticketEventsService.record(manager, ticket, actorId, TicketEventType.CLOSED, null, { closedAt: now }, null, false);
-    await manager.save(ticket);
   }
 
   private requireStatus(ticket: Ticket, allowed: TicketStatus[]) {

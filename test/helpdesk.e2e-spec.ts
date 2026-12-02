@@ -27,7 +27,7 @@ import { TicketAttachment } from '../src/tickets/entities/ticket-attachment.enti
 import { TicketComment } from '../src/tickets/entities/ticket-comment.entity';
 import { TicketHistory } from '../src/tickets/entities/ticket-history.entity';
 import { TicketsService } from '../src/tickets/tickets.service';
-import { TicketWorkflowService } from '../src/tickets/ticket-workflow.service';
+import { TicketAutoCloseService } from '../src/tickets/ticket-auto-close.service';
 
 interface TicketResponse {
   id: string;
@@ -360,7 +360,7 @@ describe('Helpdesk routes (e2e)', () => {
     await request(http).post(`/tickets/${id}/start`).set('Cookie', agent).expect(200);
     await request(http).post(`/tickets/${id}/resolve`).set('Cookie', agent).send({ resolution: 'Done' }).expect(200);
     await source.getRepository(Ticket).update(id, { autoCloseAt: new Date(Date.now() - 1000) });
-    await app.get(TicketWorkflowService).autoClose();
+    await app.get(TicketAutoCloseService).autoClose();
     expect((await source.getRepository(Ticket).findOneByOrFail({ id })).status).toBe('closed');
     const event = await source
       .getRepository(TicketHistory)

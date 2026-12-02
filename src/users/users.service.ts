@@ -88,6 +88,8 @@ export class UsersService {
         id: id,
       },
       relations: {
+        branches: true,
+        teamMemberships: true,
         credential: true,
         roles: {
           permissions: true,

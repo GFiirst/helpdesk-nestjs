@@ -1,3 +1,4 @@
+import { TicketClosureService } from './ticket-closure.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Ticket } from './entities/ticket.entity';
 import { ConfigService } from '@nestjs/config';
@@ -27,6 +28,7 @@ import { TicketAutoCloseService } from './ticket-auto-close.service';
   ],
   controllers: [TicketsController, TicketConversationController],
   providers: [
+    TicketClosureService,
     TicketAccessService,
     TicketConversationService,
     TicketsService,
