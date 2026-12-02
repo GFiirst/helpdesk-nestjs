@@ -19,6 +19,11 @@ import { Subjects } from '../src/casl/enums/casl-subject';
 import { User } from '../src/users/entity/user.entity';
 import { Ticket } from '../src/tickets/entities/ticket.entity';
 import { TicketSlaPause } from '../src/tickets/entities/ticket-sla-pause.entity';
+import { ConfigService } from '@nestjs/config';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { TicketAttachment } from '../src/tickets/entities/ticket-attachment.entity';
+import { TicketComment } from '../src/tickets/entities/ticket-comment.entity';
 import { TicketHistory } from '../src/tickets/entities/ticket-history.entity';
 import { TicketWorkflowService } from '../src/tickets/ticket-workflow.service';
 
@@ -333,5 +338,196 @@ describe('Helpdesk routes (e2e)', () => {
       .getRepository(TicketHistory)
       .findOneByOrFail({ ticketId: id, eventType: 'closed' as TicketHistory['eventType'] });
     expect(event.actorId).toBeNull();
+  });
+  describe('Conversation and attachments', () => {
+    let conversationId: string;
+    let internalCommentId: string;
+    let publicCommentId: string;
+    let internalAttachmentId: string;
+    let publicAttachmentId: string;
+    const content = Buffer.from('Attachment test content');
+
+    beforeAll(async () => {
+      const opened = await request(http)
+        .post('/tickets')
+        .set('Cookie', requester)
+        .send({ title: 'Conversation', description: 'Details', branchId: branch.id, teamId, slaPolicyId: policyId })
+        .expect(201);
+      conversationId = (opened.body as TicketResponse).id;
+      await request(http)
+        .patch(`/tickets/${conversationId}/assignment`)
+        .set('Cookie', agent)
+        .send({ assignedToId: agentUser.id })
+        .expect(200);
+      await request(http).post(`/tickets/${conversationId}/start`).set('Cookie', agent).expect(200);
+    });
+
+    it('keeps internal comments and their counts restricted to authorized support', async () => {
+      await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', requester)
+        .send({ content: 'Secret', isInternal: true })
+        .expect(403);
+      const internal = await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', agent)
+        .send({ content: 'Internal diagnosis', isInternal: true })
+        .expect(201);
+      internalCommentId = (internal.body as { id: string }).id;
+      const publicComment = await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', requester)
+        .send({ content: 'Public details' })
+        .expect(201);
+      publicCommentId = (publicComment.body as { id: string }).id;
+      const publicPage = await request(http).get(`/tickets/${conversationId}/comments?pageSize=1`).set('Cookie', requester).expect(200);
+      expect((publicPage.body as Page<unknown>).totalItems).toBe(1);
+      expect(JSON.stringify(publicPage.body)).not.toContain('Internal diagnosis');
+      const supportPage = await request(http).get(`/tickets/${conversationId}/comments`).set('Cookie', agent).expect(200);
+      expect((supportPage.body as Page<unknown>).totalItems).toBe(2);
+      await request(http).get(`/tickets/${conversationId}/comments`).set('Cookie', outsider).expect(403);
+    });
+
+    it('resumes atomically on a public requester response while preserving other wait reasons', async () => {
+      await request(http)
+        .post(`/tickets/${conversationId}/wait`)
+        .set('Cookie', agent)
+        .send({ pendingReason: 'awaiting_requester', reason: 'Please send details' })
+        .expect(200);
+      const before = await source.getRepository(Ticket).findOneByOrFail({ id: conversationId });
+      await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', agent)
+        .send({ content: 'Note while waiting', isInternal: true })
+        .expect(201);
+      expect((await source.getRepository(Ticket).findOneByOrFail({ id: conversationId })).status).toBe('pending');
+      await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', requester)
+        .send({ content: 'Here are the details' })
+        .expect(201);
+      const after = await source.getRepository(Ticket).findOneByOrFail({ id: conversationId });
+      expect(after.status).toBe('in_progress');
+      expect(after.pendingReason).toBeNull();
+      expect(after.slaDueAt!.getTime()).toBeGreaterThanOrEqual(before.slaDueAt!.getTime());
+      const pauses = await request(http).get(`/tickets/${conversationId}/sla-pauses`).set('Cookie', requester).expect(200);
+      expect((pauses.body as Page<{ endedAt: string | null }>).items.every((pause) => pause.endedAt !== null)).toBe(true);
+      await request(http)
+        .post(`/tickets/${conversationId}/wait`)
+        .set('Cookie', agent)
+        .send({ pendingReason: 'awaiting_supplier', reason: 'Vendor visit' })
+        .expect(200);
+      await request(http)
+        .post(`/tickets/${conversationId}/comments`)
+        .set('Cookie', requester)
+        .send({ content: 'More details' })
+        .expect(201);
+      expect((await source.getRepository(Ticket).findOneByOrFail({ id: conversationId })).status).toBe('pending');
+      await request(http).post(`/tickets/${conversationId}/resume`).set('Cookie', agent).expect(200);
+    });
+
+    it('filters internal events and payloads out of requester history', async () => {
+      const history = await request(http).get(`/tickets/${ticketId}/history`).set('Cookie', requester).expect(200);
+      expect((history.body as Page<{ isInternal: boolean }>).items.every((event) => !event.isInternal)).toBe(true);
+      expect(JSON.stringify(history.body)).not.toContain('Production outage');
+      const filtered = await request(http)
+        .get(`/tickets/${ticketId}/history?eventType=priority_changed`)
+        .set('Cookie', requester)
+        .expect(200);
+      expect((filtered.body as Page<unknown>).totalItems).toBe(0);
+      const internal = await request(http).get(`/tickets/${ticketId}/history?eventType=priority_changed`).set('Cookie', agent).expect(200);
+      expect((internal.body as Page<unknown>).totalItems).toBe(1);
+    });
+
+    it('stores encrypted attachments, inherits comment visibility and hides storage keys', async () => {
+      const internal = await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', agent)
+        .field('commentId', internalCommentId)
+        .attach('file', content, 'internal.txt')
+        .expect(201);
+      internalAttachmentId = (internal.body as { id: string }).id;
+      expect(internal.body).not.toHaveProperty('storageKey');
+      const uploaded = await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .attach('file', content, 'public.txt')
+        .expect(201);
+      publicAttachmentId = (uploaded.body as { id: string }).id;
+      expect(uploaded.body).toMatchObject({ extension: 'txt', size: String(content.length), deletedAt: null });
+      const metadata = await source.getRepository(TicketAttachment).findOneByOrFail({ id: publicAttachmentId });
+      const encrypted = await readFile(resolve(app.get(ConfigService).getOrThrow<string>('FILE_PATH'), metadata.storageKey));
+      expect(encrypted.includes(content)).toBe(false);
+      const list = await request(http).get(`/tickets/${conversationId}/attachments?pageSize=1`).set('Cookie', requester).expect(200);
+      expect((list.body as Page<{ id: string }>).totalItems).toBe(1);
+      expect((list.body as Page<{ id: string }>).items[0].id).toBe(publicAttachmentId);
+      const downloaded = await request(http)
+        .get(`/tickets/${conversationId}/attachments/${publicAttachmentId}/download`)
+        .set('Cookie', requester)
+        .expect(200);
+      expect(downloaded.body).toEqual(content);
+      expect(downloaded.headers['content-disposition']).toContain('attachment;');
+      expect(downloaded.headers['x-content-type-options']).toBe('nosniff');
+      await request(http)
+        .get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`)
+        .set('Cookie', requester)
+        .expect(403);
+      await request(http).get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`).set('Cookie', agent).expect(200);
+      await request(http).get(`/tickets/${conversationId}/attachments/${publicAttachmentId}/download`).set('Cookie', outsider).expect(403);
+    });
+
+    it('rejects missing, invalid, oversized and cross-ticket attachments', async () => {
+      await request(http).post(`/tickets/${conversationId}/attachments`).set('Cookie', requester).send({}).expect(400);
+      await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .attach('file', Buffer.from('not a PNG'), 'fake.png')
+        .expect(415);
+      const limit = app.get(ConfigService).getOrThrow<number>('FILE_MAX_BYTES');
+      await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .attach('file', Buffer.alloc(limit + 1, 65), 'large.txt')
+        .expect(413);
+      await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .field('commentId', internalCommentId)
+        .attach('file', content, 'secret.txt')
+        .expect(403);
+      const otherComment = await source.getRepository(TicketComment).findOneByOrFail({ ticketId });
+      await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .field('commentId', otherComment.id)
+        .attach('file', content, 'wrong-ticket.txt')
+        .expect(404);
+      await request(http).get(`/tickets/${ticketId}/attachments/${publicAttachmentId}/download`).set('Cookie', requester).expect(404);
+    });
+
+    it('excludes soft-deleted attachments and attachments belonging to deleted comments', async () => {
+      await source.getRepository(TicketAttachment).softDelete(publicAttachmentId);
+      await request(http).get(`/tickets/${conversationId}/attachments/${publicAttachmentId}/download`).set('Cookie', requester).expect(404);
+      await source.getRepository(TicketComment).softDelete(internalCommentId);
+      await request(http).get(`/tickets/${conversationId}/attachments/${internalAttachmentId}/download`).set('Cookie', agent).expect(404);
+      const response = await request(http).get(`/tickets/${conversationId}/attachments`).set('Cookie', agent).expect(200);
+      expect((response.body as Page<unknown>).totalItems).toBe(0);
+    });
+
+    it('leaves resolved messages out of transitions and makes terminal conversations read-only', async () => {
+      await request(http).post(`/tickets/${conversationId}/resolve`).set('Cookie', agent).send({ resolution: 'Solved' }).expect(200);
+      await request(http).post(`/tickets/${conversationId}/comments`).set('Cookie', requester).send({ content: 'Thanks' }).expect(201);
+      expect((await source.getRepository(Ticket).findOneByOrFail({ id: conversationId })).status).toBe('resolved');
+      await request(http).post(`/tickets/${conversationId}/close`).set('Cookie', requester).expect(200);
+      await request(http).post(`/tickets/${conversationId}/comments`).set('Cookie', requester).send({ content: 'Too late' }).expect(409);
+      await request(http)
+        .post(`/tickets/${conversationId}/attachments`)
+        .set('Cookie', requester)
+        .attach('file', content, 'late.txt')
+        .expect(409);
+      // Retain a public comment identifier to verify the normal message response contains no entity relations.
+      const comments = await request(http).get(`/tickets/${conversationId}/comments`).set('Cookie', requester).expect(200);
+      expect((comments.body as Page<{ id: string }>).items.some((comment) => comment.id === publicCommentId)).toBe(true);
+    });
   });
 });

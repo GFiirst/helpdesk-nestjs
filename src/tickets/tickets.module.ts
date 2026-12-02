@@ -1,3 +1,8 @@
+import { ConfigService } from '@nestjs/config';
+import { MulterModule } from '@nestjs/platform-express';
+import { UploadModule } from 'src/upload/upload.module';
+import { TicketConversationController } from './ticket-conversation.controller';
+import { TicketConversationService } from './ticket-conversation.service';
 import { Module } from '@nestjs/common';
 import { HelpdeskModule } from 'src/common/helpdesk.module';
 import { TicketsController } from './tickets.controller';
@@ -8,8 +13,22 @@ import { TicketWorkflowService } from './ticket-workflow.service';
 import { TicketAutoCloseService } from './ticket-auto-close.service';
 
 @Module({
-  imports: [HelpdeskModule],
-  controllers: [TicketsController],
-  providers: [TicketsService, TicketEventsService, TicketSlaService, TicketWorkflowService, TicketAutoCloseService],
+  imports: [
+    HelpdeskModule,
+    UploadModule,
+    MulterModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({ limits: { fileSize: config.getOrThrow<number>('FILE_MAX_BYTES'), files: 1, fields: 1 } }),
+    }),
+  ],
+  controllers: [TicketsController, TicketConversationController],
+  providers: [
+    TicketConversationService,
+    TicketsService,
+    TicketEventsService,
+    TicketSlaService,
+    TicketWorkflowService,
+    TicketAutoCloseService,
+  ],
 })
 export class TicketsModule {}

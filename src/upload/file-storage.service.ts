@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { FileEncryptionService } from './file-encryption.service';
 import { FileValidatorService } from './file-validator.service';
@@ -46,6 +46,11 @@ export class FileStorageService {
     const file = this.encryption.decrypt(encrypted);
     this.logger.log('Encrypted file read succeeded');
     return file;
+  }
+
+  async remove(storageName: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}\.enc$/i.test(storageName)) throw new Error('Invalid storage name');
+    await rm(resolve(this.storageDirectory(), storageName), { force: true });
   }
 
   private storageDirectory(): string {

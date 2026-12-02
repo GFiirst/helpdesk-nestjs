@@ -1,16 +1,12 @@
-import { BadRequestException } from '@nestjs/common';
+import { UnsupportedMediaTypeException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileValidatorService } from './file-validator.service';
 
 describe('FileValidatorService', () => {
-  const service = new FileValidatorService(
-    new ConfigService({ FILE_MAX_BYTES: 1024 }),
-  );
+  const service = new FileValidatorService(new ConfigService({ FILE_MAX_BYTES: 1024 }));
 
   it('accepts a file whose extension, MIME type, and signature agree', () => {
-    const buffer = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
-    ]);
+    const buffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 
     expect(() =>
       service.validate({
@@ -32,7 +28,7 @@ describe('FileValidatorService', () => {
         size: buffer.length,
         buffer,
       }),
-    ).toThrow(BadRequestException);
+    ).toThrow(UnsupportedMediaTypeException);
   });
 
   it('rejects disallowed extensions', () => {

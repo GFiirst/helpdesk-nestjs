@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, PayloadTooLargeException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'path';
 import { UploadedFile } from './uploaded-file.interface';
@@ -9,8 +9,7 @@ interface FileTypeRule {
 }
 
 const startsWith = (signature: number[]) => (buffer: Buffer) =>
-  buffer.length >= signature.length &&
-  signature.every((byte, index) => buffer[index] === byte);
+  buffer.length >= signature.length && signature.every((byte, index) => buffer[index] === byte);
 
 const rules: Record<string, FileTypeRule> = {
   '.pdf': {
@@ -31,26 +30,19 @@ const rules: Record<string, FileTypeRule> = {
   },
   '.gif': {
     mimeTypes: ['image/gif'],
-    matches: (buffer) =>
-      /^GIF8[79]a$/.test(buffer.subarray(0, 6).toString('ascii')),
+    matches: (buffer) => /^GIF8[79]a$/.test(buffer.subarray(0, 6).toString('ascii')),
   },
   '.webp': {
     mimeTypes: ['image/webp'],
     matches: (buffer) =>
-      buffer.length >= 12 &&
-      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buffer.subarray(8, 12).toString('ascii') === 'WEBP',
+      buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP',
   },
   '.docx': {
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
+    mimeTypes: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
     matches: startsWith([0x50, 0x4b, 0x03, 0x04]),
   },
   '.xlsx': {
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    ],
+    mimeTypes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
     matches: startsWith([0x50, 0x4b, 0x03, 0x04]),
   },
   '.txt': {
@@ -70,25 +62,21 @@ export class FileValidatorService {
     }
 
     if (file.size > maximumSize) {
-      throw new BadRequestException('File exceeds the configured size limit');
+      throw new PayloadTooLargeException('File exceeds the configured size limit');
     }
 
     const extension = extname(file.originalname).toLowerCase();
     const rule = rules[extension];
     if (!rule) {
-      throw new BadRequestException('File extension is not allowed');
+      throw new UnsupportedMediaTypeException('File extension is not allowed');
     }
 
     if (!rule.mimeTypes.includes(file.mimetype.toLowerCase())) {
-      throw new BadRequestException(
-        'File MIME type does not match its extension',
-      );
+      throw new UnsupportedMediaTypeException('File MIME type does not match its extension');
     }
 
     if (!rule.matches(file.buffer)) {
-      throw new BadRequestException(
-        'File content does not match its declared type',
-      );
+      throw new UnsupportedMediaTypeException('File content does not match its declared type');
     }
   }
 }
