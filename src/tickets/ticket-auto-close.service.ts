@@ -7,11 +7,11 @@ export class TicketAutoCloseService extends BaseScheduledService {
   protected readonly intervalMs = 60000;
   protected readonly taskName = 'Ticket automatic closure';
 
-  constructor(private readonly workflow: TicketWorkflowService) {
+  constructor(private readonly ticketWorkflowService: TicketWorkflowService) {
     super();
   }
 
   protected execute(): Promise<void> {
-    return this.workflow.autoClose();
+    return this.ticketWorkflowService.autoClose();
   }
 }

@@ -20,7 +20,9 @@ import { SecurityModule } from './security/security.module';
 import { LoggingModule } from './common/observability/logging.module';
 import { DatabaseSeederService } from './database/database-seeder.service';
 import { TicketsModule } from './tickets/tickets.module';
-import { CatalogsModule } from './catalogs/catalogs.module';
+import { SupportTeamsModule } from './support-teams/support-teams.module';
+import { TicketCategoriesModule } from './ticket-categories/ticket-categories.module';
+import { SlaModule } from './sla/sla.module';
 
 @Module({
   imports: [
@@ -54,7 +56,9 @@ import { CatalogsModule } from './catalogs/catalogs.module';
     CaslModule,
     UsersModule,
     BranchesModule,
-    CatalogsModule,
+    SupportTeamsModule,
+    TicketCategoriesModule,
+    SlaModule,
     TicketsModule,
     HealthModule,
     AuditModule,

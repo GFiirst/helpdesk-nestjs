@@ -3,7 +3,7 @@ import { EntityManager, FindOptionsWhere } from 'typeorm';
 import { Action } from 'src/casl/enums/casl-action';
 import { PageQueryDto } from 'src/common/dto/page-query.dto';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
-import { HelpdeskAccessService } from 'src/common/helpdesk-access.service';
+import { TicketAccessService } from 'src/tickets/ticket-access.service';
 import { User } from 'src/users/entity/user.entity';
 import { FileStorageService } from 'src/upload/file-storage.service';
 import { UploadedFile } from 'src/upload/uploaded-file.interface';
@@ -16,22 +16,22 @@ import { TicketStatus } from './enums/ticket-status';
 import { TicketPendingReason } from './enums/ticket-pending-reason';
 import { TicketsService } from './tickets.service';
 import { TicketWorkflowService } from './ticket-workflow.service';
-import { CreateTicketCommentDto } from './dto/ticket-conversation.dto';
-import { HistoryQueryDto } from './dto/ticket.dto';
+import { CreateTicketCommentDto } from './dto/create-ticket-comment.dto';
+import { HistoryQueryDto } from './dto/history-query.dto';
 
 @Injectable()
 export class TicketConversationService {
   private readonly logger = new Logger(TicketConversationService.name);
 
   constructor(
-    private readonly tickets: TicketsService,
-    private readonly access: HelpdeskAccessService,
-    private readonly workflow: TicketWorkflowService,
-    private readonly storage: FileStorageService,
+    private readonly ticketsService: TicketsService,
+    private readonly ticketAccessService: TicketAccessService,
+    private readonly ticketWorkflowService: TicketWorkflowService,
+    private readonly fileStorageService: FileStorageService,
   ) {}
 
   comments(id: string, query: PageQueryDto, user: User) {
-    return this.tickets.withTicket(
+    return this.ticketsService.withTicket(
       id,
       user,
       async (manager, ticket) => {
@@ -53,21 +53,20 @@ export class TicketConversationService {
     );
   }
 
-  addComment(id: string, dto: CreateTicketCommentDto, user: User) {
-    this.access.require(user, Action.Update, 'ticket');
-    return this.tickets.withTicket(id, user, async (manager, ticket) => {
-      this.tickets.requireMutable(ticket);
-      if (dto.isInternal) {
-        this.access.require(user, Action.Create, 'ticket_internal');
-        await this.access.requireSupport(manager, user, ticket);
+  addComment(id: string, createTicketCommentDto: CreateTicketCommentDto, user: User) {
+    return this.ticketsService.withTicket(id, user, async (manager, ticket) => {
+      this.ticketsService.requireMutable(ticket);
+      if (createTicketCommentDto.isInternal) {
+        this.ticketAccessService.require(user, Action.Create, 'ticket_internal');
+        await this.ticketAccessService.requireSupport(manager, user, ticket);
       }
       const comment = await manager.save(
         TicketComment,
         manager.create(TicketComment, {
           ticketId: id,
           authorId: user.id,
-          content: dto.content,
-          isInternal: dto.isInternal ?? false,
+          content: createTicketCommentDto.content,
+          isInternal: createTicketCommentDto.isInternal ?? false,
         }),
       );
       if (
@@ -76,14 +75,14 @@ export class TicketConversationService {
         ticket.status === TicketStatus.PENDING &&
         ticket.pendingReason === TicketPendingReason.AWAITING_REQUESTER
       ) {
-        await this.workflow.resumeInTransaction(manager, ticket, user.id);
+        await this.ticketWorkflowService.resumeInTransaction(manager, ticket, user.id);
       }
       return this.commentResponse(comment);
     });
   }
 
   history(id: string, query: HistoryQueryDto, user: User) {
-    return this.tickets.withTicket(
+    return this.ticketsService.withTicket(
       id,
       user,
       async (manager, ticket) => {
@@ -103,7 +102,7 @@ export class TicketConversationService {
   }
 
   pauses(id: string, query: PageQueryDto, user: User) {
-    return this.tickets.withTicket(
+    return this.ticketsService.withTicket(
       id,
       user,
       async (manager) => {
@@ -120,7 +119,7 @@ export class TicketConversationService {
   }
 
   attachments(id: string, query: PageQueryDto, user: User) {
-    return this.tickets.withTicket(
+    return this.ticketsService.withTicket(
       id,
       user,
       async (manager, ticket) => {
@@ -150,15 +149,14 @@ export class TicketConversationService {
   }
 
   async upload(id: string, commentId: string | undefined, file: UploadedFile | undefined, user: User) {
-    this.access.require(user, Action.Update, 'ticket');
     if (!file) throw new BadRequestException('File is required');
     if (file.originalname.length > 255 || file.mimetype.length > 150) throw new BadRequestException('File metadata is too long');
     let storageName: string | undefined;
     try {
-      return await this.tickets.withTicket(id, user, async (manager, ticket) => {
-        this.tickets.requireMutable(ticket);
+      return await this.ticketsService.withTicket(id, user, async (manager, ticket) => {
+        this.ticketsService.requireMutable(ticket);
         if (commentId) await this.requireComment(manager, ticket, commentId, user);
-        const stored = await this.storage.save(file);
+        const stored = await this.fileStorageService.save(file);
         storageName = stored.storageName;
         const attachment = await manager.save(
           TicketAttachment,
@@ -178,7 +176,7 @@ export class TicketConversationService {
     } catch (error) {
       if (storageName) {
         try {
-          await this.storage.remove(storageName);
+          await this.fileStorageService.remove(storageName);
         } catch {
           this.logger.error('Could not remove an attachment after transaction rollback');
         }
@@ -188,7 +186,7 @@ export class TicketConversationService {
   }
 
   download(id: string, attachmentId: string, user: User) {
-    return this.tickets.withTicket(
+    return this.ticketsService.withTicket(
       id,
       user,
       async (manager, ticket) => {
@@ -196,7 +194,7 @@ export class TicketConversationService {
         if (!attachment) throw new NotFoundException('Attachment not found');
         if (attachment.commentId) await this.requireComment(manager, ticket, attachment.commentId, user);
         try {
-          return { content: await this.storage.read(attachment.storageKey), originalName: attachment.originalName };
+          return { content: await this.fileStorageService.read(attachment.storageKey), originalName: attachment.originalName };
         } catch (error) {
           if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
             throw new NotFoundException('Attachment file not found');
@@ -216,7 +214,10 @@ export class TicketConversationService {
   }
 
   private async canReadInternal(manager: EntityManager, user: User, ticket: Ticket) {
-    return this.access.can(user, Action.Read, 'ticket_internal') && (await this.access.isSupport(manager, user, ticket));
+    return (
+      this.ticketAccessService.can(user, Action.Read, 'ticket_internal') &&
+      (await this.ticketAccessService.isSupport(manager, user, ticket))
+    );
   }
 
   private commentResponse(comment: TicketComment) {

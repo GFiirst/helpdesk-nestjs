@@ -26,6 +26,7 @@ import { resolve } from 'node:path';
 import { TicketAttachment } from '../src/tickets/entities/ticket-attachment.entity';
 import { TicketComment } from '../src/tickets/entities/ticket-comment.entity';
 import { TicketHistory } from '../src/tickets/entities/ticket-history.entity';
+import { TicketsService } from '../src/tickets/tickets.service';
 import { TicketWorkflowService } from '../src/tickets/ticket-workflow.service';
 
 interface TicketResponse {
@@ -218,6 +219,22 @@ describe('Helpdesk routes (e2e)', () => {
     const response = await request(http).get(`/tickets?teamId=${teamId}&pageSize=1`).set('Cookie', outsider).expect(200);
     expect((response.body as Page<TicketResponse>).totalItems).toBe(0);
     await request(http).get(`/tickets/${ticketId}`).set('Cookie', agent).expect(200);
+  });
+
+  it('checks route permissions before calling the assignment service', async () => {
+    const role = await source.getRepository(Roles).findOneOrFail({ where: { role: UserRoles.AGENT }, relations: { permissions: true } });
+    const permissions = [...role.permissions];
+    const assign = jest.spyOn(app.get(TicketsService), 'assign');
+    try {
+      role.permissions = permissions.filter((permission) => permission.subject !== 'ticket_assignment');
+      await source.getRepository(Roles).save(role);
+      await request(http).patch(`/tickets/${ticketId}/assignment`).set('Cookie', agent).send({ assignedToId: agentUser.id }).expect(403);
+      expect(assign).not.toHaveBeenCalled();
+    } finally {
+      assign.mockRestore();
+      role.permissions = permissions;
+      await source.getRepository(Roles).save(role);
+    }
   });
 
   it('requires assignment and prevents requester workflow operations', async () => {

@@ -1,10 +1,13 @@
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Ticket } from './entities/ticket.entity';
 import { ConfigService } from '@nestjs/config';
 import { MulterModule } from '@nestjs/platform-express';
 import { UploadModule } from 'src/upload/upload.module';
 import { TicketConversationController } from './ticket-conversation.controller';
 import { TicketConversationService } from './ticket-conversation.service';
 import { Module } from '@nestjs/common';
-import { HelpdeskModule } from 'src/common/helpdesk.module';
+import { CaslModule } from 'src/casl/casl.module';
+import { TicketAccessService } from './ticket-access.service';
 import { TicketsController } from './tickets.controller';
 import { TicketsService } from './tickets.service';
 import { TicketEventsService } from './ticket-events.service';
@@ -14,7 +17,8 @@ import { TicketAutoCloseService } from './ticket-auto-close.service';
 
 @Module({
   imports: [
-    HelpdeskModule,
+    TypeOrmModule.forFeature([Ticket]),
+    CaslModule,
     UploadModule,
     MulterModule.registerAsync({
       inject: [ConfigService],
@@ -23,6 +27,7 @@ import { TicketAutoCloseService } from './ticket-auto-close.service';
   ],
   controllers: [TicketsController, TicketConversationController],
   providers: [
+    TicketAccessService,
     TicketConversationService,
     TicketsService,
     TicketEventsService,

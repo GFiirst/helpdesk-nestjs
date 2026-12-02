@@ -9,14 +9,14 @@ import { TicketEventsService } from './ticket-events.service';
 
 @Injectable()
 export class TicketSlaService {
-  constructor(private readonly events: TicketEventsService) {}
+  constructor(private readonly ticketEventsService: TicketEventsService) {}
 
   async open(manager: EntityManager, ticket: Ticket, actorId: string | null, reason: SlaPauseReason, now: Date) {
     if (!ticket.slaPolicyId) return;
     const existing = await manager.findOneBy(TicketSlaPause, { ticketId: ticket.id, endedAt: IsNull() });
     if (existing) return;
     await manager.save(TicketSlaPause, manager.create(TicketSlaPause, { ticketId: ticket.id, reason, startedAt: now, endedAt: null }));
-    await this.events.record(manager, ticket, actorId, TicketEventType.SLA_PAUSED, null, { reason, startedAt: now });
+    await this.ticketEventsService.record(manager, ticket, actorId, TicketEventType.SLA_PAUSED, null, { reason, startedAt: now });
   }
 
   async close(manager: EntityManager, ticket: Ticket, actorId: string | null, now: Date, compensate: boolean) {
@@ -29,7 +29,7 @@ export class TicketSlaService {
       ticket.slaDueAt = new Date(ticket.slaDueAt.getTime() + pause.endedAt.getTime() - pause.startedAt.getTime());
     }
     await manager.save(pause);
-    await this.events.record(
+    await this.ticketEventsService.record(
       manager,
       ticket,
       actorId,

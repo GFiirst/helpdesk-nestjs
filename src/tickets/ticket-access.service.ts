@@ -7,7 +7,7 @@ import { User } from 'src/users/entity/user.entity';
 import { EntityManager } from 'typeorm';
 
 @Injectable()
-export class HelpdeskAccessService {
+export class TicketAccessService {
   constructor(private readonly caslAbilityFactory: CaslAbilityFactory) {}
 
   can(user: User, action: Action, subject: Subjects): boolean {

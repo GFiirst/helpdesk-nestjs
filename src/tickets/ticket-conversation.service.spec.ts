@@ -1,5 +1,5 @@
 import { EntityManager } from 'typeorm';
-import { HelpdeskAccessService } from 'src/common/helpdesk-access.service';
+import { TicketAccessService } from 'src/tickets/ticket-access.service';
 import { FileStorageService } from 'src/upload/file-storage.service';
 import { Ticket } from './entities/ticket.entity';
 import { TicketConversationService } from './ticket-conversation.service';
@@ -27,7 +27,7 @@ describe('Attachment transaction failure', () => {
           throw failure;
         },
       } as unknown as TicketsService,
-      { require: jest.fn() } as unknown as HelpdeskAccessService,
+      { require: jest.fn() } as unknown as TicketAccessService,
       {} as TicketWorkflowService,
       { save, remove } as unknown as FileStorageService,
     );
