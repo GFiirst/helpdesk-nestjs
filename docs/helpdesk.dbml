@@ -151,6 +151,7 @@ Table permissions {
 Table branches {
   id uuid [pk]
   name varchar(200) [not null, unique]
+  address varchar(500) [note: 'Planejado, ainda nao implementado. Endereco completo em um campo; obrigatorio em novas filiais, anulavel para legado ate preenchimento. Maps usa o texto no frontend; nao armazenar iframe ou chave.']
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
   deletedAt timestamptz
@@ -215,7 +216,7 @@ Table ticket_category {
 
   id uuid [pk]
   name varchar(120) [not null, unique]
-  description text
+  description text [note: 'Limite planejado: 1000 caracteres em criacao e atualizacao; validar nos DTOs. Ainda nao implementado; ver frontend-evolution.md.']
   parentId uuid [ref: > ticket_category.id]
   defaultTeamId uuid [ref: > support_team.id]
   isActive boolean [not null, default: true]
@@ -245,7 +246,7 @@ Table ticket {
   id uuid [pk]
   number bigint [not null, unique, increment]
   title varchar(200) [not null]
-  description text [not null]
+  description text [not null, note: 'Limite planejado: 5000 caracteres em criacao e atualizacao; validar nos DTOs. Ainda nao implementado; ver frontend-evolution.md.']
 
   requesterId uuid [not null, ref: > user.id]
   teamId uuid [ref: > support_team.id, note: 'Fila responsável; pode ter chamados ainda sem atendente.']
@@ -383,7 +384,7 @@ Table support_team {
 
   id uuid [pk]
   name varchar(120) [not null, unique]
-  description text
+  description text [note: 'Limite planejado: 1000 caracteres em criacao e atualizacao; validar nos DTOs. Ainda nao implementado; ver frontend-evolution.md.']
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]

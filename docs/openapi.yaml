@@ -8,6 +8,7 @@ info:
     O escopo de acesso combina permissões por recurso, filial e equipe.
     Novas rotas exigem cookie de acesso, autorização por recurso e respeitam limites de requisição.
     A validação rejeita campos desconhecidos; transições e histórico são gravados atomicamente.
+    Evolução ainda não implementada: consultar frontend-evolution.md e openapi-proposed.yaml.
 servers:
   - url: http://localhost:4321
 tags:

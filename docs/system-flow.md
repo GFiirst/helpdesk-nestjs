@@ -4,6 +4,14 @@ O atendimento começa com a abertura de um chamado, passa pela fila de uma equip
 
 As rotas de autenticação, filiais, saúde, cadastros e atendimento estão implementadas. O contrato das operações está no [OpenAPI](openapi.yaml), marcado com `x-implementation-status: implemented`. Os relacionamentos estão na [DBML](helpdesk.dbml).
 
+## Evolução planejada para o frontend
+
+A revisão visual de 02/12/2026 está em [frontend-evolution.md](frontend-evolution.md), com o contrato separado em [openapi-proposed.yaml](openapi-proposed.yaml). **Essas novas rotas e limites ainda não estão implementados.** O OpenAPI principal continua representando a API atual.
+
+A proposta acrescenta a lista pessoal de pendências, criação de usuários com papel definido por rota, pesquisa de pessoas elegíveis para equipes e seleção de solicitantes sem UUID visível. Descrições passam a ter limites planejados de 5.000 caracteres para chamados e 1.000 para equipes/categorias, em criação e atualização. A revisão de filiais também prevê `address` em campo único de até 500 caracteres, retorno nas listagens e consulta Google Maps no frontend. A lista visual mostra nomes clicáveis e endereços, sem link Maps; a modal reúne mapa e edição, com `PATCH /branches/:branchId` planejado para salvar as alterações. A sidebar passa a respeitar a altura útil da tela e reúne perfil/logout no rodapé. A modal Meu perfil antecipa `GET/PATCH /users/me` para autoedição de nome, e-mail e senha opcional, sem alteração de papéis; o contrato detalha nova entrada e invalidação de sessões ao mudar credenciais. Nenhum código, DTO, entidade ou migration é alterado por esta documentação.
+
+Atendentes já podem abrir chamados para si no contrato atual. A condição de solicitante é independente da atribuição como responsável. A criação atual em `/auth/sign-up` atribui apenas `user`; os demais perfis serão contemplados pelas rotas futuras `/user/agent`, `/user/manager` e `/user/admin`, além de `/user/requester` para solicitantes.
+
 ## Pessoas e organização
 
 | Conceito          | Responsabilidade                               | Exemplo                                       |
