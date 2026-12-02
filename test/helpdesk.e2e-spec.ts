@@ -20,6 +20,7 @@ import { User } from '../src/users/entity/user.entity';
 import { Ticket } from '../src/tickets/entities/ticket.entity';
 import { TicketSlaPause } from '../src/tickets/entities/ticket-sla-pause.entity';
 import { ConfigService } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { TicketAttachment } from '../src/tickets/entities/ticket-attachment.entity';
@@ -116,6 +117,16 @@ describe('Helpdesk routes (e2e)', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  it('publishes ticket request schemas and query parameters in Swagger', () => {
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Helpdesk').setVersion('1.0').build());
+    const create = document.components?.schemas?.CreateTicketDto as { required: string[]; properties: Record<string, unknown> };
+    expect(create.required).toEqual(expect.arrayContaining(['title', 'description', 'branchId']));
+    expect(create.properties).toHaveProperty('slaPolicyId');
+    const update = document.components?.schemas?.UpdateTicketDto as { properties: Record<string, unknown> };
+    expect(Object.keys(update.properties).sort()).toEqual(['categoryId', 'description', 'title']);
+    expect(document.paths['/tickets'].get?.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'isOverdue' })]));
   });
 
   it('requires authentication and catalog administration', async () => {

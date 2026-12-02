@@ -2,7 +2,7 @@
 
 O atendimento começa com a abertura de um chamado, passa pela fila de uma equipe e termina quando a solução é confirmada. Este guia explica quem participa, como os estados mudam e como o prazo de SLA acompanha o atendimento.
 
-Autenticação, filiais e saúde da API já têm endpoints. As entidades de atendimento estão implementadas; as operações de chamados, equipes, categorias e SLA descritas aqui são o fluxo planejado no [OpenAPI](openapi.yaml), marcado com `x-implementation-status: planned`. Os relacionamentos estão na [DBML](helpdesk.dbml).
+As rotas de autenticação, filiais, saúde, cadastros e atendimento estão implementadas. O contrato das operações está no [OpenAPI](openapi.yaml), marcado com `x-implementation-status: implemented`. Os relacionamentos estão na [DBML](helpdesk.dbml).
 
 ## Pessoas e organização
 
@@ -28,13 +28,28 @@ Uma pessoa pode ser solicitante em um chamado e atendente em outro. Pertencer a 
 
 A criação de conta exige permissão; não é um cadastro público. Recuperação e troca de senha usam `POST /auth/forgot-password` e `POST /auth/reset-password`.
 
+## Permissões e escopo implementados
+
+A autenticação por cookie e o limite global de requisições também se aplicam às novas rotas. As permissões são cadastradas em `src/permissions/permissions.map.ts` e sincronizadas pelo seeder quando `SEED_DATABASE_ON_STARTUP=true` (padrão fora de testes). Ambientes com o seeder desabilitado precisam provisionar essas permissões antes de liberar as rotas aos usuários.
+
+| Papel padrão | Acesso                                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`       | Consulta catálogos ativos; abre chamados nas próprias filiais; consulta e participa dos próprios chamados. Edita os dados em `open`, reabre, cancela e confirma a solução conforme o estado. |
+| `agent`      | Também atende chamados das equipes das quais é membro, nas filiais às quais está vinculado; atribui, altera prioridade e usa notas internas nesse escopo.                                    |
+| `manager`    | Também administra catálogos e membros, atende filas das próprias filiais e abre chamados em nome de outros usuários da filial.                                                               |
+| `admin`      | Administração geral, com acesso às filas de todas as filiais. A confirmação manual de solução continua sendo do solicitante.                                                                 |
+
+O acesso usa as permissões concedidas ao papel, não somente seu nome. `ticket_support` permite operações de suporte, `ticket_assignment` controla encaminhamento, `ticket_priority` controla prioridade, `ticket_on_behalf` permite abrir para outra pessoa e `ticket_internal` controla conteúdo interno. Para suporte, permissão e escopo devem ser satisfeitos juntos; ser membro de uma equipe, sozinho, não autoriza operações. Solicitantes continuam consultando os próprios chamados caso mudem de filial.
+
+Listagens usam `page=1` e `pageSize=20` por padrão, com tamanho máximo de 100, e retornam `items`, `page`, `pageSize`, `totalItems` e `totalPages`. Filtros de autorização, conteúdo interno e atraso são aplicados antes da paginação. Equipes, categorias e políticas também têm consulta individual por identificador; apenas administradores do respectivo catálogo consultam inativos.
+
 ## Preparação do atendimento
 
 Antes de usar o fluxo de chamados, um administrador cadastra as equipes, vincula os atendentes e organiza as categorias. Uma categoria pode ter uma equipe padrão, usada como sugestão na abertura.
 
 O administrador também pode cadastrar políticas de SLA, como “Alta prioridade com solução em oito horas”. SLA é opcional: um chamado pode ser aberto sem prazo combinado.
 
-| Cadastro           | Rotas planejadas                                                                                                                         |
+| Cadastro           | Rotas disponíveis                                                                                                                        |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Equipes            | `GET /support-teams`, `POST /support-teams`, `PATCH /support-teams/{teamId}`                                                             |
 | Membros            | `GET /support-teams/{teamId}/members`, `PUT /support-teams/{teamId}/members/{userId}`, `DELETE /support-teams/{teamId}/members/{userId}` |
@@ -116,7 +131,7 @@ O suporte usa `POST /tickets/{ticketId}/resolve`, informando a solução. A API 
 
 Reabrir exige equipe e atendente válidos, devolve o chamado para `in_progress` e preserva a solução anterior no histórico. Uma mensagem isolada em um chamado resolvido não o reabre.
 
-Se houver prazo de encerramento automático configurado, o sistema preenche `autoCloseAt` ao resolver e pode encerrar o chamado ao atingir essa data. Esse prazo é separado do SLA de solução.
+Com `TICKET_AUTO_CLOSE_HOURS` maior que zero, o sistema preenche `autoCloseAt` ao resolver e verifica chamados elegíveis a cada minuto, em lotes de até 100. O valor é um número inteiro de horas corridas; `0` (padrão) desabilita novos agendamentos. O fechamento automático registra ator nulo no histórico e revalida o estado sob bloqueio. Esse prazo é separado do SLA de solução.
 
 ### Cancelamento e nova solicitação
 
@@ -204,3 +219,9 @@ O download por `GET /tickets/{ticketId}/attachments/{attachmentId}/download` ver
 `GET /tickets/{ticketId}/history` consulta a linha do tempo: abertura, trocas de equipe e atendente, prioridade, estados, solução, reabertura e pausas. Eventos internos e seus dados são filtrados para o solicitante. `audit_log` registra alterações técnicas; `ticket_history` explica o atendimento.
 
 A mudança do chamado, a abertura ou fechamento de uma pausa, o ajuste do vencimento e os eventos correspondentes devem ser gravados na mesma transação. Assim, uma falha não deixa o estado e o prazo divergentes, nem contabiliza uma pausa duas vezes.
+
+## Verificação da implementação
+
+`npm run build` compila a aplicação e `npm test -- --runInBand` executa os testes unitários. `npm run test:e2e -- --runInBand` precisa de um PostgreSQL de teste com as migrations aplicadas, `NODE_ENV=test` e as variáveis de autenticação e criptografia configuradas, como no CI. A suíte cria contas e cadastros de teste; use um banco dedicado. As requisições de integração usam um limite elevado de chamadas para permitir a execução de todo o fluxo na mesma janela; a aplicação mantém seu limite global.
+
+Os testes cobrem autorização, validação de payloads, cadastros, atribuição, transições, esperas concorrentes, compensação de SLA, reabertura, encerramento automático, conversa, visibilidade interna, anexos criptografados e exclusão lógica. Conteúdo e metadados de anexos que falham na transação não são disponibilizados; arquivos já gravados são removidos após rollback.

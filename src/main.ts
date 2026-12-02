@@ -26,7 +26,7 @@ async function bootstrap() {
   if (configService.getOrThrow<string>('NODE_ENV') === 'development') {
     const config = new DocumentBuilder()
       .setTitle('Helpdesk API')
-      .setDescription('Authentication, users, branches, roles, and permissions API')
+      .setDescription('Helpdesk authentication, catalogs, ticket workflow, conversation and SLA API')
       .setVersion('1.0')
       .addCookieAuth('access_token', {
         type: 'apiKey',
