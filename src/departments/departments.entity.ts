@@ -1,9 +1,9 @@
 import { Column, Entity, OneToMany } from 'typeorm';
-import { TimestampedEntity } from 'src/database/base-entity';
+import { BaseEntity } from 'src/database/base-entity';
 import { User } from 'src/users/entity/user.entity';
 
 @Entity('department')
-export class Department extends TimestampedEntity {
+export class Department extends BaseEntity {
   @Column({ length: 120, unique: true })
   name: string;
 

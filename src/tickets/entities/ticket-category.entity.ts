@@ -1,10 +1,10 @@
 import { Check, Column, Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
-import { TimestampedEntity } from 'src/database/base-entity';
+import { BaseEntity } from 'src/database/base-entity';
 import { SupportTeam } from 'src/support-teams/entities/support-team.entity';
 
 @Entity('ticket_category')
 @Check('CHK_ticket_category_not_self_parent', '"parentId" IS NULL OR "parentId" <> "id"')
-export class TicketCategory extends TimestampedEntity {
+export class TicketCategory extends BaseEntity {
   @Column({ length: 120, unique: true })
   name: string;
 

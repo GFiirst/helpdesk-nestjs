@@ -1,10 +1,10 @@
 import { Check, Column, Entity } from 'typeorm';
-import { TimestampedEntity } from 'src/database/base-entity';
+import { BaseEntity } from 'src/database/base-entity';
 import { TicketPriority } from 'src/tickets/enums/ticket-priority';
 
 @Entity('sla_policy')
 @Check('CHK_sla_policy_positive_duration', '"resolutionMinutes" > 0')
-export class SlaPolicy extends TimestampedEntity {
+export class SlaPolicy extends BaseEntity {
   @Column({ length: 120, unique: true })
   name: string;
 

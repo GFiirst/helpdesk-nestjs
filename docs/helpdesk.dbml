@@ -165,6 +165,7 @@ Table department {
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table user_role {
@@ -220,6 +221,7 @@ Table ticket_category {
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table ticket {
@@ -347,6 +349,7 @@ Table sla_policy {
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table ticket_sla_pause {
@@ -381,6 +384,7 @@ Table support_team {
   isActive boolean [not null, default: true]
   createdAt timestamptz [not null]
   updatedAt timestamptz [not null]
+  deletedAt timestamptz
 }
 
 Table support_team_member {

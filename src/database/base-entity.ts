@@ -1,6 +1,6 @@
 import { CreateDateColumn, DeleteDateColumn, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-export abstract class TimestampedEntity {
+export abstract class BaseEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -9,9 +9,7 @@ export abstract class TimestampedEntity {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
-}
 
-export abstract class BaseEntity extends TimestampedEntity {
   @DeleteDateColumn({ type: 'timestamptz', nullable: true })
   deletedAt: Date | null;
 }
