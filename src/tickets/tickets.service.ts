@@ -1,0 +1,321 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Brackets, DataSource, EntityManager, IsNull } from 'typeorm';
+import { Action } from 'src/casl/enums/casl-action';
+import { HelpdeskAccessService } from 'src/common/helpdesk-access.service';
+import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
+import { Branches } from 'src/branches/branches.entity';
+import { SupportTeam } from 'src/support-teams/entities/support-team.entity';
+import { SupportTeamMember } from 'src/support-teams/entities/support-team-member.entity';
+import { SlaPolicy } from 'src/sla/entities/sla-policy.entity';
+import { User } from 'src/users/entity/user.entity';
+import { Ticket } from './entities/ticket.entity';
+import { TicketCategory } from './entities/ticket-category.entity';
+import { TicketSlaPause } from './entities/ticket-sla-pause.entity';
+import { TicketStatus } from './enums/ticket-status';
+import { TicketPriority } from './enums/ticket-priority';
+import { TicketEventType } from './enums/ticket-event-type';
+import { CreateTicketDto, UpdateTicketDto, TicketQueryDto, TicketAssignmentDto, ChangeTicketPriorityDto } from './dto/ticket.dto';
+import { TicketEventsService } from './ticket-events.service';
+import { TicketSlaService, overdueExpression, slaIndicators } from './ticket-sla.service';
+
+@Injectable()
+export class TicketsService {
+  constructor(
+    private readonly source: DataSource,
+    private readonly access: HelpdeskAccessService,
+    private readonly events: TicketEventsService,
+    private readonly sla: TicketSlaService,
+  ) {}
+
+  async create(dto: CreateTicketDto, user: User) {
+    this.access.require(user, Action.Create, 'ticket');
+    return this.source.transaction(async (manager) => {
+      const requesterId = dto.requesterId ?? user.id;
+      if (requesterId !== user.id) this.access.require(user, Action.Create, 'ticket_on_behalf');
+      await this.access.requireBranch(manager, user, dto.branchId);
+      if (!(await manager.existsBy(Branches, { id: dto.branchId }))) throw new NotFoundException('Branch not found');
+      const requester = await manager.findOne(User, { where: { id: requesterId }, relations: { branches: true } });
+      if (!requester) throw new NotFoundException('Requester not found');
+      if (!this.access.isAdmin(user) && !requester.branches.some((branch) => branch.id === dto.branchId)) {
+        throw new ConflictException('Requester does not belong to this branch');
+      }
+      const category = dto.categoryId ? await this.category(manager, dto.categoryId) : null;
+      let teamId = dto.teamId ?? null;
+      if (!teamId && category?.defaultTeamId) {
+        const defaultTeam = await manager.findOneBy(SupportTeam, { id: category.defaultTeamId, isActive: true });
+        teamId = defaultTeam?.id ?? null;
+      }
+      if (teamId) await this.team(manager, teamId, true);
+      if (dto.relatedTicketId) {
+        const related = await this.find(manager, dto.relatedTicketId);
+        await this.access.requireTicket(manager, user, related);
+      }
+      const priority = dto.priority ?? TicketPriority.MEDIUM;
+      let policy: SlaPolicy | null = null;
+      if (dto.slaPolicyId) {
+        policy = await manager.findOne(SlaPolicy, { where: { id: dto.slaPolicyId }, lock: { mode: 'pessimistic_read' } });
+        if (!policy) throw new NotFoundException('SLA policy not found');
+        if (!policy.isActive || policy.priority !== priority)
+          throw new ConflictException('SLA policy must be active and match the priority');
+      }
+      const now = new Date();
+      const ticket = manager.create(Ticket, {
+        title: dto.title,
+        description: dto.description,
+        branchId: dto.branchId,
+        requesterId,
+        teamId,
+        assignedToId: null,
+        categoryId: category?.id ?? null,
+        relatedTicketId: dto.relatedTicketId ?? null,
+        priority,
+        status: TicketStatus.OPEN,
+        pendingReason: null,
+        createdAt: now,
+        slaPolicyId: policy?.id ?? null,
+        slaResolutionMinutes: policy?.resolutionMinutes ?? null,
+        slaDueAt: policy ? new Date(now.getTime() + policy.resolutionMinutes * 60000) : null,
+        resolution: null,
+        cancellationReason: null,
+        resolvedAt: null,
+        autoCloseAt: null,
+        closedAt: null,
+        cancelledAt: null,
+      });
+      await manager.save(ticket);
+      await this.events.record(manager, ticket, user.id, TicketEventType.CREATED, null, { status: ticket.status }, null, false);
+      if (policy)
+        await this.events.record(manager, ticket, user.id, TicketEventType.SLA_APPLIED, null, {
+          slaPolicyId: policy.id,
+          slaResolutionMinutes: ticket.slaResolutionMinutes,
+          slaDueAt: ticket.slaDueAt,
+        });
+      return this.response(manager, ticket);
+    });
+  }
+
+  async list(query: TicketQueryDto, user: User) {
+    this.access.require(user, Action.Read, 'ticket');
+    if (query.createdFrom && query.createdTo && new Date(query.createdFrom) > new Date(query.createdTo)) {
+      throw new BadRequestException('createdFrom must be before createdTo');
+    }
+    const now = new Date();
+    const builder = this.source
+      .getRepository(Ticket)
+      .createQueryBuilder('ticket')
+      .leftJoinAndSelect('ticket.slaPauses', 'pause', 'pause."endedAt" IS NULL')
+      .setParameter('now', now);
+    if (!this.access.isAdmin(user)) {
+      const scope = await this.access.scope(this.source.manager, user);
+      builder.andWhere(
+        new Brackets((where) => {
+          where.where('ticket.requesterId = :actorId', { actorId: user.id });
+          if (this.access.can(user, Action.Read, 'ticket_support') && scope.branches.length) {
+            if (this.access.can(user, Action.Manage, 'ticket_support')) {
+              where.orWhere('ticket.branchId IN (:...branches)', { branches: scope.branches });
+            } else if (scope.teams.length) {
+              where.orWhere('(ticket.branchId IN (:...branches) AND ticket.teamId IN (:...teams))', {
+                branches: scope.branches,
+                teams: scope.teams,
+              });
+            }
+          }
+        }),
+      );
+    }
+    for (const field of ['status', 'priority', 'teamId', 'assignedToId', 'requesterId', 'branchId', 'categoryId'] as const) {
+      if (query[field] !== undefined) builder.andWhere(`ticket.${field} = :${field}`, { [field]: query[field] });
+    }
+    if (query.unassigned !== undefined) builder.andWhere(`ticket.assignedToId IS ${query.unassigned ? '' : 'NOT '}NULL`);
+    if (query.search)
+      builder.andWhere('(ticket.title ILIKE :search OR ticket.description ILIKE :search OR CAST(ticket.number AS TEXT) ILIKE :search)', {
+        search: `%${query.search}%`,
+      });
+    if (query.createdFrom) builder.andWhere('ticket.createdAt >= :createdFrom', { createdFrom: query.createdFrom });
+    if (query.createdTo) builder.andWhere('ticket.createdAt <= :createdTo', { createdTo: query.createdTo });
+    if (query.isOverdue !== undefined) builder.andWhere(`(${overdueExpression}) = :isOverdue`, { isOverdue: query.isOverdue });
+    const [tickets, total] = await builder
+      .orderBy('ticket.createdAt', 'DESC')
+      .addOrderBy('ticket.id', 'DESC')
+      .skip(query.skip)
+      .take(query.pageSize)
+      .getManyAndCount();
+    return new PagedResponseDto(
+      tickets.map((ticket) => this.serialize(ticket, ticket.slaPauses[0] ?? null, now)),
+      query.page,
+      query.pageSize,
+      total,
+    );
+  }
+
+  get(id: string, user: User) {
+    return this.withTicket(id, user, (manager, ticket) => this.response(manager, ticket), false);
+  }
+
+  update(id: string, dto: UpdateTicketDto, user: User) {
+    this.requireChanges(dto);
+    this.access.require(user, Action.Update, 'ticket');
+    return this.withTicket(id, user, async (manager, ticket) => {
+      this.requireMutable(ticket);
+      if (ticket.requesterId !== user.id || ticket.status !== TicketStatus.OPEN) await this.access.requireSupport(manager, user, ticket);
+      if (dto.categoryId) await this.category(manager, dto.categoryId);
+      const previousCategory = ticket.categoryId;
+      Object.assign(ticket, dto);
+      await manager.save(ticket);
+      if (ticket.categoryId !== previousCategory)
+        await this.events.record(
+          manager,
+          ticket,
+          user.id,
+          TicketEventType.CATEGORY_CHANGED,
+          { categoryId: previousCategory },
+          { categoryId: ticket.categoryId },
+        );
+      return this.response(manager, ticket);
+    });
+  }
+
+  assign(id: string, dto: TicketAssignmentDto, user: User) {
+    this.requireChanges(dto);
+    this.access.require(user, Action.Update, 'ticket_assignment');
+    return this.withTicket(id, user, async (manager, ticket) => {
+      await this.access.requireSupport(manager, user, ticket);
+      this.requireMutable(ticket);
+      const oldTeamId = ticket.teamId;
+      const oldAssigneeId = ticket.assignedToId;
+      const teamId = dto.teamId !== undefined ? dto.teamId : ticket.teamId;
+      if (teamId) await this.team(manager, teamId, true);
+      let assignedToId = dto.assignedToId !== undefined ? dto.assignedToId : ticket.assignedToId;
+      if (dto.assignedToId === undefined && teamId !== ticket.teamId && assignedToId) {
+        if (!teamId || !(await manager.existsBy(SupportTeamMember, { teamId, userId: assignedToId }))) assignedToId = null;
+      }
+      if (assignedToId) await this.requireMember(manager, teamId, assignedToId);
+      ticket.teamId = teamId;
+      ticket.assignedToId = assignedToId;
+      if (!assignedToId && [TicketStatus.IN_PROGRESS, TicketStatus.PENDING].includes(ticket.status)) {
+        await this.sla.close(manager, ticket, user.id, new Date(), true);
+        ticket.pendingReason = null;
+        await this.events.status(manager, ticket, user.id, TicketStatus.OPEN);
+      }
+      if (oldTeamId !== teamId)
+        await this.events.record(manager, ticket, user.id, TicketEventType.TEAM_CHANGED, { teamId: oldTeamId }, { teamId });
+      if (oldAssigneeId !== assignedToId)
+        await this.events.record(
+          manager,
+          ticket,
+          user.id,
+          TicketEventType.ASSIGNEE_CHANGED,
+          { assignedToId: oldAssigneeId },
+          { assignedToId },
+        );
+      await manager.save(ticket);
+      return this.response(manager, ticket);
+    });
+  }
+
+  priority(id: string, dto: ChangeTicketPriorityDto, user: User) {
+    this.access.require(user, Action.Update, 'ticket_priority');
+    return this.withTicket(id, user, async (manager, ticket) => {
+      await this.access.requireSupport(manager, user, ticket);
+      this.requireMutable(ticket);
+      const previous = ticket.priority;
+      ticket.priority = dto.priority;
+      if (previous !== ticket.priority) {
+        await manager.save(ticket);
+        await this.events.record(
+          manager,
+          ticket,
+          user.id,
+          TicketEventType.PRIORITY_CHANGED,
+          { priority: previous },
+          { priority: ticket.priority },
+          dto.reason,
+        );
+      }
+      return this.response(manager, ticket);
+    });
+  }
+
+  async withTicket<T>(id: string, user: User, operation: (manager: EntityManager, ticket: Ticket) => Promise<T>, lock = true): Promise<T> {
+    return this.source.transaction(async (manager) => {
+      const ticket = await this.find(manager, id, lock);
+      await this.access.requireTicket(manager, user, ticket);
+      return operation(manager, ticket);
+    });
+  }
+
+  async find(manager: EntityManager, id: string, lock = false): Promise<Ticket> {
+    const ticket = await manager.findOne(Ticket, { where: { id }, ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    return ticket;
+  }
+
+  requireMutable(ticket: Ticket): void {
+    if ([TicketStatus.CLOSED, TicketStatus.CANCELLED].includes(ticket.status)) throw new ConflictException('Ticket is read-only');
+  }
+
+  async requireAssignment(manager: EntityManager, ticket: Ticket) {
+    if (!ticket.teamId || !ticket.assignedToId) throw new ConflictException('Ticket requires a team and assignee');
+    await this.team(manager, ticket.teamId);
+    await this.requireMember(manager, ticket.teamId, ticket.assignedToId);
+  }
+
+  async response(manager: EntityManager, ticket: Ticket) {
+    const pause = ticket.slaPolicyId ? await manager.findOneBy(TicketSlaPause, { ticketId: ticket.id, endedAt: IsNull() }) : null;
+    return this.serialize(ticket, pause);
+  }
+
+  private serialize(ticket: Ticket, pause: TicketSlaPause | null, now = new Date()) {
+    return {
+      id: ticket.id,
+      number: ticket.number,
+      title: ticket.title,
+      description: ticket.description,
+      requesterId: ticket.requesterId,
+      branchId: ticket.branchId,
+      teamId: ticket.teamId,
+      assignedToId: ticket.assignedToId,
+      categoryId: ticket.categoryId,
+      relatedTicketId: ticket.relatedTicketId,
+      status: ticket.status,
+      pendingReason: ticket.pendingReason,
+      priority: ticket.priority,
+      resolution: ticket.resolution,
+      cancellationReason: ticket.cancellationReason,
+      resolvedAt: ticket.resolvedAt,
+      autoCloseAt: ticket.autoCloseAt,
+      closedAt: ticket.closedAt,
+      cancelledAt: ticket.cancelledAt,
+      createdAt: ticket.createdAt,
+      updatedAt: ticket.updatedAt,
+      slaPolicyId: ticket.slaPolicyId,
+      slaResolutionMinutes: ticket.slaResolutionMinutes,
+      slaDueAt: ticket.slaDueAt,
+      ...slaIndicators(ticket, pause, now),
+    };
+  }
+
+  private async category(manager: EntityManager, id: string) {
+    const category = await manager.findOne(TicketCategory, { where: { id }, lock: { mode: 'pessimistic_read' } });
+    if (!category) throw new NotFoundException('Category not found');
+    if (!category.isActive) throw new ConflictException('Category is inactive');
+    return category;
+  }
+
+  private async team(manager: EntityManager, id: string, requireActive = false) {
+    const team = await manager.findOne(SupportTeam, { where: { id }, lock: { mode: 'pessimistic_read' } });
+    if (!team) throw new NotFoundException('Team not found');
+    if (requireActive && !team.isActive) throw new ConflictException('Team is inactive');
+    return team;
+  }
+
+  private async requireMember(manager: EntityManager, teamId: string | null, userId: string) {
+    if (!teamId || !(await manager.existsBy(SupportTeamMember, { teamId, userId })) || !(await manager.existsBy(User, { id: userId }))) {
+      throw new ConflictException('Assignee must be an active user belonging to the team');
+    }
+  }
+
+  private requireChanges(dto: object) {
+    if (!Object.values(dto).some((value) => value !== undefined)) throw new BadRequestException('At least one field is required');
+  }
+}

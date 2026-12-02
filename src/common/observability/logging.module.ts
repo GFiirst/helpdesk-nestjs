@@ -66,7 +66,7 @@ const redactedPaths = [
           pinoHttp: {
             base: undefined,
             level: logLevel,
-            transport: { targets },
+            transport: config.get<string>('NODE_ENV') === 'test' ? undefined : { targets },
             redact: { paths: redactedPaths, censor: '[REDACTED]' },
             hooks: {
               logMethod(args, method, level) {

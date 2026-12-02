@@ -24,6 +24,7 @@ export interface EnvironmentVariables {
   MAIL_SECURE: boolean;
   MAIL_USER: string;
   MAIL_PASS: string;
+  TICKET_AUTO_CLOSE_HOURS: number;
   FILE_PATH: string;
   FILE_MAX_BYTES: number;
   FILE_ENCRYPTION_KEK: string;
@@ -155,6 +156,10 @@ export function validateEnvironment(input: Record<string, unknown>): Environment
     MAIL_SECURE: parseBoolean(input.MAIL_SECURE, false),
     MAIL_USER: parseString(input.MAIL_USER),
     MAIL_PASS: parseString(input.MAIL_PASS),
+    TICKET_AUTO_CLOSE_HOURS:
+      input.TICKET_AUTO_CLOSE_HOURS === undefined || input.TICKET_AUTO_CLOSE_HOURS === '0' || input.TICKET_AUTO_CLOSE_HOURS === 0
+        ? 0
+        : parsePositiveInteger(input.TICKET_AUTO_CLOSE_HOURS, 0, 'TICKET_AUTO_CLOSE_HOURS'),
     FILE_PATH: parseString(input.FILE_PATH, 'uploads'),
     FILE_MAX_BYTES: parsePositiveInteger(input.FILE_MAX_BYTES, 10 * 1024 * 1024, 'FILE_MAX_BYTES'),
     FILE_ENCRYPTION_KEK: parseString(input.FILE_ENCRYPTION_KEK),

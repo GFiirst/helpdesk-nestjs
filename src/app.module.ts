@@ -19,6 +19,7 @@ import { UploadModule } from './upload/upload.module';
 import { SecurityModule } from './security/security.module';
 import { LoggingModule } from './common/observability/logging.module';
 import { DatabaseSeederService } from './database/database-seeder.service';
+import { TicketsModule } from './tickets/tickets.module';
 import { CatalogsModule } from './catalogs/catalogs.module';
 
 @Module({
@@ -54,6 +55,7 @@ import { CatalogsModule } from './catalogs/catalogs.module';
     UsersModule,
     BranchesModule,
     CatalogsModule,
+    TicketsModule,
     HealthModule,
     AuditModule,
     UploadModule,
