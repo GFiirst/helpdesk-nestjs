@@ -12,7 +12,6 @@ export class LoginCredentialsDto {
 
   @IsString()
   @IsNotEmpty()
-  @MinLength(5, { message: 'Password must be at least 5 characters long' })
   @MaxLength(255, { message: 'Password must be at most 255 characters long' })
   @ApiProperty({ example: 'strong-password' })
   password: string;
