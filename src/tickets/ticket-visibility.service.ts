@@ -10,23 +10,34 @@ export class TicketVisibilityService {
 
   apply(query: SelectQueryBuilder<Ticket>): SelectQueryBuilder<Ticket> {
     if (this.currentUserService.isAdmin) return query;
-    const alias = query.alias;
-    const branchIds = this.currentUserService.branchIds;
-    const teamIds = this.currentUserService.teamIds;
+    const scope = this.supportScope(query.alias);
     return query.andWhere(
       new Brackets((where) => {
-        where.where(`${alias}.requesterId = :visibleRequesterId`, { visibleRequesterId: this.currentUserService.userId });
-        if (!this.currentUserService.can(Action.Read, 'ticket_support') || !branchIds.length) return;
-        if (this.currentUserService.can(Action.Manage, 'ticket_support')) {
-          where.orWhere(`${alias}.branchId IN (:...visibleBranchIds)`, { visibleBranchIds: branchIds });
-        } else if (teamIds.length) {
-          where.orWhere(`(${alias}.branchId IN (:...visibleBranchIds) AND ${alias}.teamId IN (:...visibleTeamIds))`, {
-            visibleBranchIds: branchIds,
-            visibleTeamIds: teamIds,
-          });
-        }
+        where
+          .where(`${query.alias}.requesterId = :visibleRequesterId`, { visibleRequesterId: this.currentUserService.userId })
+          .orWhere(scope.condition, scope.parameters);
       }),
     );
+  }
+
+  applySupport(query: SelectQueryBuilder<Ticket>): SelectQueryBuilder<Ticket> {
+    const scope = this.supportScope(query.alias);
+    return query.andWhere(scope.condition, scope.parameters);
+  }
+
+  private supportScope(alias: string): { condition: string; parameters: Record<string, unknown> } {
+    if (this.currentUserService.isAdmin) return { condition: '1 = 1', parameters: {} };
+    const branchIds = this.currentUserService.branchIds;
+    const teamIds = this.currentUserService.teamIds;
+    if (!this.currentUserService.can(Action.Read, 'ticket_support') || !branchIds.length) return { condition: '1 = 0', parameters: {} };
+    if (this.currentUserService.can(Action.Manage, 'ticket_support')) {
+      return { condition: `${alias}.branchId IN (:...visibleBranchIds)`, parameters: { visibleBranchIds: branchIds } };
+    }
+    if (!teamIds.length) return { condition: '1 = 0', parameters: {} };
+    return {
+      condition: `(${alias}.branchId IN (:...visibleBranchIds) AND ${alias}.teamId IN (:...visibleTeamIds))`,
+      parameters: { visibleBranchIds: branchIds, visibleTeamIds: teamIds },
+    };
   }
 
   requireBranch(branchId: string): void {

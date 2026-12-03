@@ -20,6 +20,10 @@ export class CurrentUserService {
     return this.request.user;
   }
 
+  get roles(): readonly string[] {
+    return this.user.roles.map((role) => role.role);
+  }
+
   get userId(): string {
     return this.user.id;
   }

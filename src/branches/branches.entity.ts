@@ -10,6 +10,9 @@ export class Branches extends BaseEntity {
   })
   name: string;
 
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  address: string | null;
+
   @ManyToMany(() => User, (user) => user.branches)
   @JoinTable({ name: 'user_branch', joinColumn: { name: 'branchId' }, inverseJoinColumn: { name: 'userId' } })
   users: User[];

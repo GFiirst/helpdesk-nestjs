@@ -22,7 +22,8 @@ Tests under `src/**/*.spec.ts` currently verify:
 - randomized field encryption and stable normalized email hashes.
 - validated OpenTelemetry defaults and accepted OTLP protocols;
 - entity/table/column alignment with DBML, including nullability and enum values;
-- email lookup indexes, a single open SLA pause, and attachment/comment ownership mappings.
+- email lookup indexes, a single open SLA pause, and attachment/comment ownership mappings;
+- request-scoped identity and current authorization, catalog rules and transactional ticket/SLA operations.
 
 Unit tests do not require PostgreSQL or SMTP.
 
@@ -37,6 +38,10 @@ npm run test:e2e
 ```
 
 The CI workflow provisions a PostgreSQL service and performs these steps automatically.
+
+`frontend-integration.e2e-spec.ts` covers fixed-role provisioning, branch restrictions and transaction rollback, encrypted-email user selection, pagination and directory cost limits, personal work queues, description boundaries, branch addresses/legacy edits, self-service profiles, recent authentication, immediate access/refresh token invalidation and password reset. It bypasses only the rate limiter inside its test application so repeated real login calls can run in one window; authentication and authorization guards remain active. The helpdesk workflow suite raises its default test request limit. Production limits are unchanged.
+
+Tests insert fixtures with unique identifiers and must use a disposable database. Include the signed `authVersion` and original `authenticatedAt` claims when creating test access/refresh tokens; tokens without them are rejected. Set `ADMIN_BRANCH` for branch-administration tests. Use `FILE_PATH` under a temporary test directory. Destroy the disposable database after the run rather than loading the development environment.
 
 ## Isolation guidelines
 

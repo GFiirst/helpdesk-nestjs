@@ -1,8 +1,8 @@
 # Helpdesk NestJS API
 
-Backend foundation for a helpdesk platform, built with NestJS 11, TypeORM, and PostgreSQL. It provides cookie-based authentication, refresh-token sessions, role and permission checks, branches, password recovery, database auditing, encrypted file storage utilities, health checks, and versioned technical documentation.
+Backend for a helpdesk platform, built with NestJS 11, TypeORM, and PostgreSQL. It provides cookie-based authentication, refresh-token sessions, role and permission checks, branches, password recovery, database auditing, encrypted file storage utilities, health checks, ticket workflows, conversation, SLA tracking, and versioned technical documentation.
 
-> Current scope: authentication and branch endpoints are available. Roles, permissions, audit logs, scheduling, pagination, and encrypted file storage are reusable infrastructure and do not expose dedicated public endpoints yet.
+> Current scope: authentication, fixed-role account provisioning, self-service profiles, branches, support teams, categories, SLA policies, tickets, conversation, history and encrypted attachments are implemented. English is the default language for code, API descriptions, errors and documentation.
 
 ## Features
 
@@ -134,6 +134,14 @@ The API listens on `http://localhost:4321` by default.
 
 When `APPLY_MIGRATIONS_ON_STARTUP=true`, committed migrations are applied while Nest initializes TypeORM. The application then runs the idempotent database seed before opening the HTTP port when `SEED_DATABASE_ON_STARTUP=true`. The seed creates the configured admin branch, missing roles, synchronizes permissions and role assignments, and creates the initial administrator when all `ADMIN_*` values are configured.
 
+## Frontend integration
+
+[docs/openapi.yaml](docs/openapi.yaml) contains the implemented HTTP contract. [docs/frontend-integration.md](docs/frontend-integration.md) documents provisioning, authorized user selection, assigned work, branch editing, validation and profile/session behavior. [docs/system-flow.md](docs/system-flow.md) explains the complete support workflow.
+
+The backend includes `GET /tickets/my-pending`, fixed-role `POST /user/requester|agent|manager|admin`, authorized team/requester searches, full branch addresses and `PATCH /branches/:branchId`, plus `GET/PATCH /users/me`. Ticket descriptions are limited to 5,000 characters; team/category descriptions to 1,000. User searches decrypt only authorized candidates in memory before matching and pagination, capped at 10,000 candidates per request; larger directories return 422 and require indexed search.
+
+Apply `AddBranchAddressAndAuthVersion1796313600000` before starting the updated API. It adds nullable branch addresses (legacy rows retain null) and credential `authVersion`. Previously issued tokens lack the new claims and require login. Email/password changes require authentication within five minutes, revoke all refresh sessions, increment the version checked by both guards and clear authentication cookies. Refresh preserves the original login timestamp. Name-only profile changes preserve the session.
+
 ## Database migrations
 
 Create a migration after changing entities:
@@ -152,24 +160,32 @@ npm run typeorm:run
 
 The helpdesk entity migration merges profile fields into `user`, creates the ticket/support/SLA tables, and renames join tables while retaining their memberships. Legacy profiles are kept in `_legacy_profile` for rollback, including records with no user link. Existing users without a name receive `User <uuid>` until their name is updated. Nonempty department names are trimmed and consolidated into the global catalog.
 
-The migration rejects users or sessions without credentials, oversized legacy profile names/departments, and duplicate roles/permissions before converting data. User creation now requires `name` (up to 200 characters). The ticket and SLA entities are registered, but their planned controllers and workflow services still need implementation.
-
+The migration rejects users or sessions without credentials, oversized legacy profile names/departments, and duplicate roles/permissions before converting data. User creation now requires `name` (up to 200 characters). Ticket, catalog, conversation and SLA controllers and workflow services are implemented.
 
 ## API endpoints
 
-| Method | Route                   | Authentication                     | Description                                  |
-| ------ | ----------------------- | ---------------------------------- | -------------------------------------------- |
-| `POST` | `/auth/sign-up`         | `user.create` permission           | Create a user                                |
-| `POST` | `/auth/login`           | Public                             | Authenticate and create a session            |
-| `POST` | `/auth/refresh`         | Refresh cookie                     | Renew the access token                       |
-| `POST` | `/auth/logout`          | Public                             | Revoke the current session and clear cookies |
-| `GET`  | `/auth/validate`        | Access cookie                      | Return the authenticated user                |
-| `POST` | `/auth/forgot-password` | Public                             | Request password recovery                    |
-| `POST` | `/auth/reset-password`  | Public                             | Reset a password and revoke active sessions  |
-| `POST` | `/branches/create`      | Manage permission and admin branch | Create a branch                              |
-| `GET`  | `/branches`             | Public                             | List non-administrative branches             |
-| `GET`  | `/branches/all`         | Manage permission and admin branch | List every branch                            |
-| `GET`  | `/health`               | Public                             | Check API and database availability          |
+| Method         | Route                                    | Authentication                             | Description                                  |
+| -------------- | ---------------------------------------- | ------------------------------------------ | -------------------------------------------- |
+| `POST`         | `/auth/sign-up`                          | Manager/admin with `user.create`           | Create a requester account (compatibility)   |
+| `POST`         | `/auth/login`                            | Public                                     | Authenticate and create a session            |
+| `POST`         | `/auth/refresh`                          | Refresh cookie                             | Renew the access token                       |
+| `POST`         | `/auth/logout`                           | Public                                     | Revoke the current session and clear cookies |
+| `GET`          | `/auth/validate`                         | Access cookie                              | Return the authenticated user                |
+| `POST`         | `/auth/forgot-password`                  | Public                                     | Request password recovery                    |
+| `POST`         | `/auth/reset-password`                   | Public                                     | Reset a password and revoke active sessions  |
+| `POST`         | `/branches/create`                       | Manage permission and admin branch         | Create a branch                              |
+| `GET`          | `/branches`                              | Public                                     | List non-administrative branches             |
+| `GET`          | `/branches/all`                          | Manage permission and admin branch         | List every branch                            |
+| `PATCH`        | `/branches/:branchId`                    | Manage permission and admin branch         | Update branch name/address                   |
+| `POST`         | `/user/requester`, `/user/agent`         | Manager/admin with `user.create`           | Provision a fixed-role account               |
+| `POST`         | `/user/manager`, `/user/admin`           | Admin with `user.create`                   | Provision a privileged account               |
+| `GET`, `PATCH` | `/users/me`                              | Access cookie, every role                  | Read/update own profile                      |
+| `GET`          | `/users/requesters`                      | `ticket_on_behalf.create` and branch scope | Search requesters                            |
+| `GET`          | `/support-teams/:teamId/available-users` | `support_team.update`                      | Search eligible nonmembers                   |
+| `GET`          | `/tickets/my-pending`                    | `ticket_support.update` and support scope  | List own active assignments                  |
+| `GET`          | `/health`                                | Public                                     | Check API and database availability          |
+
+Catalog CRUD, ticket workflow, conversation, history, attachment and SLA routes are detailed in [docs/openapi.yaml](docs/openapi.yaml).
 
 Public authentication routes are limited to five requests per five minutes. The global limiter allows five requests per minute by default.
 
@@ -189,7 +205,7 @@ curl -b cookies.txt -c cookies.txt -X POST \
 
 ### Password recovery
 
-`POST /auth/forgot-password` uses a generic success response when email delivery is available, whether or not the account exists. The reset token is tied to the current password hash; after one successful use, the same token no longer works. Resetting a password revokes all active refresh tokens.
+`POST /auth/forgot-password` uses a generic success response when email delivery is available, whether or not the account exists. The reset token is tied to the current password hash and credential version; changing email/password invalidates previously issued reset links. After one successful use, the same token no longer works. Resetting a password revokes all active refresh sessions and increments the version checked by access/refresh guards.
 
 ## Roles and permissions
 
@@ -221,7 +237,7 @@ No Grafana, collector, or telemetry backend is embedded in this repository. Poin
 
 ## Sensitive database fields
 
-Credential email addresses are normalized and encrypted with AES-256-GCM before persistence. A separate HMAC-SHA-256 value supports indexed login, uniqueness checks, and password recovery without decrypting every row. Plaintext email addresses are only produced at authenticated response and email-delivery boundaries, and they are not included in JWT claims.
+Credential email addresses are normalized and encrypted with AES-256-GCM before persistence. A separate HMAC-SHA-256 value supports indexed login, uniqueness checks, and password recovery without decrypting every row. Plaintext email addresses are produced at authorized response/email-delivery boundaries and during bounded authorized user searches in memory. They are not included in JWT claims.
 
 ## Encrypted file storage
 
@@ -229,7 +245,7 @@ Credential email addresses are normalized and encrypted with AES-256-GCM before 
 
 Each file receives a random data encryption key. File data and that key are authenticated with AES-256-GCM; the data key is encrypted by `FILE_ENCRYPTION_KEK`. Stored filenames are random UUIDs and files are created with restrictive permissions.
 
-No upload controller is included. A feature that exposes uploads must add authorization, ownership checks, content-disposition handling, and request-level Multer limits.
+Ticket attachments use `POST /tickets/:ticketId/attachments` and authorized metadata/download routes. The controller enforces request-level upload limits; the service checks ticket/comment visibility, file signatures and ownership, sets safe download headers, and removes newly written files after transaction rollback.
 
 ## Tests
 
@@ -260,7 +276,7 @@ Compose exposes the API on port `4321` and PostgreSQL on host port `5433`. See [
 
 ## Database model
 
-[docs/helpdesk.dbml](docs/helpdesk.dbml) keeps the complete intended model in one diagram, grouped by responsibility. It is a design reference; documentation changes do not apply database migrations or change the API contract.
+[docs/helpdesk.dbml](docs/helpdesk.dbml) documents the implemented entity model, grouped by responsibility. Database changes are applied through versioned migrations.
 
 - **People and access:** `user` contains personal data, `credential` contains authentication data, and `refresh_token` represents sessions. Roles grant permissions through `user_role` and `role_permission`.
 - **Organization:** branches are units linked to users through `user_branch`. Departments are a global catalog: Finance is registered once and shared by users from different branches. Support teams group people who handle requests and are separate from departments and access roles.
@@ -283,14 +299,14 @@ A ticket can wait in a team queue without an assignee. Starting work requires a 
 
 ### Ticket lifecycle
 
-| State | Meaning | Allowed next states |
-| --- | --- | --- |
-| `open` | Received; work has not started or it is waiting for a new assignee | `in_progress`, `cancelled` |
-| `in_progress` | An assignee is working on the request | `pending`, `resolved`, `open`, `cancelled` |
-| `pending` | Work is waiting for the requester, a supplier or scheduled work | `in_progress`, `resolved`, `open`, `cancelled` |
-| `resolved` | Support has recorded and communicated a solution | `in_progress` through reopening, `closed` |
-| `closed` | The requester confirmed the solution or the closing deadline elapsed | None |
-| `cancelled` | The request was cancelled with a reason | None |
+| State         | Meaning                                                              | Allowed next states                            |
+| ------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
+| `open`        | Received; work has not started or it is waiting for a new assignee   | `in_progress`, `cancelled`                     |
+| `in_progress` | An assignee is working on the request                                | `pending`, `resolved`, `open`, `cancelled`     |
+| `pending`     | Work is waiting for the requester, a supplier or scheduled work      | `in_progress`, `resolved`, `open`, `cancelled` |
+| `resolved`    | Support has recorded and communicated a solution                     | `in_progress` through reopening, `closed`      |
+| `closed`      | The requester confirmed the solution or the closing deadline elapsed | None                                           |
+| `cancelled`   | The request was cancelled with a reason                              | None                                           |
 
 Returning to `open` from an active state is reserved for reassignment that clears the assignee. Resolving from `pending` clears the pending reason and settles any active SLA pause. Changing a waiting reason while staying `pending` is recorded as a `status_changed` event with both old and new reason values.
 
@@ -315,13 +331,13 @@ There is no separate `ticket_assignment` table: the ticket stores its current te
 
 SLA means Service Level Agreement. Here it represents just the deadline to resolve a ticket. For example, a high-priority policy can allow 480 minutes (8 elapsed hours). A ticket opened at 09:00 is due at 17:00 that day, including weekends and holidays.
 
-| Where | What is stored |
-| --- | --- |
-| `sla_policy` | Name, priority, resolution time in minutes and active/inactive status |
-| `ticket.slaPolicyId` | The optional policy selected at opening |
-| `ticket.slaResolutionMinutes` | A copy of the policy’s duration at opening |
-| `ticket.slaDueAt` | Opening time plus the copied duration and suspended time compensated on resumption |
-| `ticket_sla_pause` | One row per pause: ticket, reason, start and end |
+| Where                         | What is stored                                                                     |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `sla_policy`                  | Name, priority, resolution time in minutes and active/inactive status              |
+| `ticket.slaPolicyId`          | The optional policy selected at opening                                            |
+| `ticket.slaResolutionMinutes` | A copy of the policy’s duration at opening                                         |
+| `ticket.slaDueAt`             | Opening time plus the copied duration and suspended time compensated on resumption |
+| `ticket_sla_pause`            | One row per pause: ticket, reason, start and end                                   |
 
 At opening, an authorized caller may select an active policy matching the initial priority. Omitting it creates a ticket without SLA. The policy, copied duration and deadline are either all null or all filled. Tickets without SLA have no pause records. The applied duration is fixed at opening; only suspended time extends the deadline. There is no separate application or manual recalculation operation.
 

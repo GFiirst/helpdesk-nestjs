@@ -37,7 +37,13 @@ export class RefreshTokenGuard implements CanActivate {
         relations: ['credential', 'credential.user'],
       });
 
-      if (!storedToken) {
+      if (
+        !storedToken?.credential?.user ||
+        payload.sub !== storedToken.credential.user.id ||
+        !Number.isInteger(payload.authVersion) ||
+        payload.authVersion !== storedToken.credential.authVersion ||
+        !Number.isInteger(payload.authenticatedAt)
+      ) {
         throw new UnauthorizedException('invalid Refresh token');
       }
 
@@ -57,6 +63,7 @@ export class RefreshTokenGuard implements CanActivate {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
+      req.authenticatedAt = payload.authenticatedAt;
       req.credential = storedToken.credential;
       req.refreshToken = storedToken;
 

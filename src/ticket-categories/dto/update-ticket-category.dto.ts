@@ -1,5 +1,5 @@
 import { ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
-import { IsString, IsUUID, ValidateIf } from 'class-validator';
+import { IsString, MaxLength, IsUUID, ValidateIf } from 'class-validator';
 import { CreateTicketCategoryDto } from './create-ticket-category.dto';
 
 export class UpdateTicketCategoryDto extends PartialType(
@@ -17,6 +17,7 @@ export class UpdateTicketCategoryDto extends PartialType(
   defaultTeamId?: string | null;
   @ValidateIf((_object, value: unknown) => value !== undefined && value !== null)
   @IsString()
-  @ApiPropertyOptional({ nullable: true, type: String })
+  @MaxLength(1000)
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 1000 })
   description?: string | null;
 }

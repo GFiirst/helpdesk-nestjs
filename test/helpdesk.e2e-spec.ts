@@ -1,3 +1,4 @@
+import { FieldEncryptionService } from '../src/security/field-encryption.service';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
@@ -103,13 +104,20 @@ describe('Helpdesk routes (e2e)', () => {
       await manager.save(role);
       const credential = await manager.save(
         Credential,
-        manager.create(Credential, { emailHash: randomUUID(), emailEncrypted: 'test-only', password: 'unused' }),
+        manager.create(Credential, {
+          emailHash: randomUUID(),
+          emailEncrypted: app.get(FieldEncryptionService).encrypt(`${randomUUID()}@example.com`),
+          password: 'unused',
+        }),
       );
       const user = await manager.save(
         User,
         manager.create(User, { name: `${roleName} ${label}`, credential, roles: [role], branches: [userBranch] }),
       );
-      return { user, cookie: `access_token=${jwt.sign({ sub: user.id })}` };
+      return {
+        user,
+        cookie: `access_token=${jwt.sign({ sub: user.id, authVersion: credential.authVersion, authenticatedAt: Math.floor(Date.now() / 1000) })}`,
+      };
     }
     admin = (await account(UserRoles.ADMIN, branch)).cookie;
     const actor = await account(UserRoles.USER, branch);

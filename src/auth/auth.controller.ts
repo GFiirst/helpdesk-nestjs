@@ -1,3 +1,5 @@
+import { CurrentUserService } from './current-user/current-user.service';
+import { UserRoles } from 'src/roles/enums/user-roles';
 import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -21,6 +23,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
+    private readonly currentUser: CurrentUserService,
   ) {}
 
   @Post('sign-up')
@@ -30,7 +33,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Create a user' })
   @ApiCreatedResponse({ description: 'User created' })
   async signUp(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.createUser(createUserDto);
+    return this.usersService.createUser(createUserDto, UserRoles.USER, this.currentUser);
   }
 
   @Post('login')

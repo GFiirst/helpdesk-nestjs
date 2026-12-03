@@ -4,6 +4,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Que
 import { ApiBody, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
+import { PageQueryDto } from 'src/common/dto/page-query.dto';
 import { TicketQueryDto } from './dto/ticket-query.dto';
 import { TicketAssignmentDto } from './dto/ticket-assignment.dto';
 import { ChangeTicketPriorityDto } from './dto/change-ticket-priority.dto';
@@ -26,6 +27,12 @@ export class TicketsController {
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'ticket'))
   findAll(@Query() query: TicketQueryDto) {
     return this.ticketsService.findAll(query);
+  }
+
+  @Get('my-pending')
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Update, 'ticket_support'))
+  findMyPending(@Query() query: PageQueryDto) {
+    return this.ticketsService.findMyPending(query);
   }
 
   @Post()

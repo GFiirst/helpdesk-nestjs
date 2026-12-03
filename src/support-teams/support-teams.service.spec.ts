@@ -1,3 +1,4 @@
+import { UserOptionsService } from 'src/users/user-options.service';
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { DataSource, EntityManager, Repository } from 'typeorm';
@@ -14,6 +15,7 @@ describe('Support team rules', () => {
   const exists = jest.fn();
   const save = jest.fn();
   const can = jest.fn();
+  const loadEligibleMember = jest.fn();
   const manager = { findOne, findOneBy, exists, save } as unknown as EntityManager;
 
   beforeEach(() => {
@@ -24,6 +26,7 @@ describe('Support team rules', () => {
       {} as Repository<SupportTeamMember>,
       { transaction: (operation: (manager: EntityManager) => Promise<unknown>) => operation(manager) } as unknown as DataSource,
       { can } as unknown as CurrentUserService,
+      { loadEligibleMember } as unknown as UserOptionsService,
     );
   });
 
@@ -44,7 +47,8 @@ describe('Support team rules', () => {
 
   it('adding an existing member succeeds without inserting a duplicate', async () => {
     findOne.mockResolvedValue({ id: 'team', isActive: true });
-    findOneBy.mockResolvedValueOnce({ id: 'agent', name: 'Agent' }).mockResolvedValueOnce({ teamId: 'team', userId: 'agent' });
+    loadEligibleMember.mockResolvedValue({ id: 'agent', name: 'Agent' });
+    findOneBy.mockResolvedValue({ teamId: 'team', userId: 'agent' });
     await expect(service.addMember('team', 'agent')).resolves.toEqual({ teamId: 'team', userId: 'agent', name: 'Agent' });
     expect(save).not.toHaveBeenCalled();
   });

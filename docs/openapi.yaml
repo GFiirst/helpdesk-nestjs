@@ -1,14 +1,10 @@
 openapi: 3.0.3
 info:
   title: Helpdesk API
-  version: 1.0.0
-  description: |
-    Cookie-authenticated helpdesk backend.
-    As operações de atendimento, cadastros, conversa e SLA estão implementadas.
-    O escopo de acesso combina permissões por recurso, filial e equipe.
-    Novas rotas exigem cookie de acesso, autorização por recurso e respeitam limites de requisição.
-    A validação rejeita campos desconhecidos; transições e histórico são gravados atomicamente.
-    Evolução ainda não implementada: consultar frontend-evolution.md e openapi-proposed.yaml.
+  version: 1.1.0
+  description: Cookie-authenticated helpdesk API. Resource permissions, branch membership and support team membership
+    determine access. Unknown fields are rejected. Ticket changes and history are transactional. See
+    frontend-integration.md and system-flow.md for integration and workflow details.
 servers:
   - url: http://localhost:4321
 tags:
@@ -20,6 +16,7 @@ tags:
   - name: Support teams
   - name: Ticket categories
   - name: SLA policies
+  - name: Users
 paths:
   /auth/sign-up:
     post:
@@ -45,6 +42,9 @@ paths:
           description: Missing permission
         '409':
           description: Email already exists
+      description: Compatibility route for /user/requester. Creates only the user role; requires manager or administrator
+        role, user.create and authorized branches.
+      x-implementation-status: implemented
   /auth/login:
     post:
       tags:
@@ -73,6 +73,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '429':
           description: Rate limit exceeded
+      x-implementation-status: implemented
   /auth/refresh:
     post:
       tags:
@@ -89,6 +90,7 @@ paths:
                 $ref: '#/components/schemas/RefreshResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+      x-implementation-status: implemented
   /auth/logout:
     post:
       tags:
@@ -97,6 +99,7 @@ paths:
       responses:
         '200':
           description: Logout is idempotent
+      x-implementation-status: implemented
   /auth/validate:
     get:
       tags:
@@ -113,6 +116,7 @@ paths:
                 $ref: '#/components/schemas/AuthenticatedUser'
         '401':
           $ref: '#/components/responses/Unauthorized'
+      x-implementation-status: implemented
   /auth/forgot-password:
     post:
       tags:
@@ -136,6 +140,7 @@ paths:
           description: Generic response, regardless of account existence
         '503':
           description: Email delivery is unavailable
+      x-implementation-status: implemented
   /auth/reset-password:
     post:
       tags:
@@ -162,6 +167,7 @@ paths:
           description: Password reset
         '401':
           $ref: '#/components/responses/Unauthorized'
+      x-implementation-status: implemented
   /branches:
     get:
       tags:
@@ -176,6 +182,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Branch'
+      x-implementation-status: implemented
   /branches/all:
     get:
       tags:
@@ -188,6 +195,7 @@ paths:
           description: Branch list
         '403':
           description: Missing permission or administrative branch
+      x-implementation-status: implemented
   /branches/create:
     post:
       tags:
@@ -200,18 +208,23 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - name
-              properties:
-                name:
-                  type: string
-                  maxLength: 200
+              $ref: '#/components/schemas/CreateBranch'
       responses:
         '201':
           description: Branch created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
-          description: Branch name already exists
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
   /health:
     get:
       tags:
@@ -236,14 +249,14 @@ paths:
                     format: date-time
         '503':
           description: Database is unavailable
+      x-implementation-status: implemented
   /tickets:
     get:
       tags:
         - Tickets
-      summary: Listar chamados
-      description: >-
-        Lista apenas chamados que o usuário pode consultar. Solicitantes veem os próprios; operadores veem
-        filas autorizadas. Filtrar por equipe ou usuário não concede acesso.
+      summary: List tickets
+      description: Requesters see their own tickets; support sees authorized queues. Branch and team scope are applied before
+        filters, counting and pagination.
       operationId: listTickets
       x-implementation-status: implemented
       security:
@@ -305,12 +318,12 @@ paths:
             format: date-time
         - name: isOverdue
           in: query
-          description: Filtra pelo indicador de atraso calculado antes da paginação, respeitando os estados do chamado.
+          description: Filters by the computed overdue indicator before counting and pagination.
           schema:
             type: boolean
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -324,12 +337,11 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Abrir chamado
-      description: >-
-        Cria em open e grava evento created. Prioridade padrão medium. Exige acesso à filial; requesterId
-        diferente do usuário exige permissão. Categoria pode sugerir equipe ativa. SLA opcional exige política
-        ativa compatível: copia resolutionMinutes e calcula slaDueAt desde a abertura, em minutos corridos.
-        Sem política, os três campos de SLA ficam nulos e não há pausas.
+      summary: Open a ticket
+      description: 'Creates an open ticket and history event. Default priority: medium. Access to the branch is required. A
+        different requester requires ticket_on_behalf. An active category may supply a default team. An optional active
+        SLA policy must match the priority; its resolution duration is copied and the deadline starts at creation.
+        Without a policy, SLA fields are null and no pauses are created.'
       operationId: createTicket
       x-implementation-status: implemented
       security:
@@ -342,7 +354,7 @@ paths:
               $ref: '#/components/schemas/CreateTicket'
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -368,17 +380,15 @@ paths:
     get:
       tags:
         - Tickets
-      summary: Consultar chamado
-      description: >-
-        Exige acesso ao chamado; campos internos de histórico e anexos são obtidos nas rotas próprias com
-        filtro de visibilidade.
+      summary: Get a ticket
+      description: Requires access to the ticket. Comments, attachments and internal history have separate visibility checks.
       operationId: getTicket
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -394,11 +404,9 @@ paths:
     patch:
       tags:
         - Tickets
-      summary: Editar dados do chamado
-      description: >-
-        Solicitante pode corrigir título, descrição e categoria apenas em open; operadores autorizados podem
-        fazê-lo em estados não terminais. Não permite editar diretamente campos do fluxo. closed/cancelled são
-        somente leitura.
+      summary: Update ticket details
+      description: Requesters edit title, description and category only while open. Authorized support may edit nonterminal
+        tickets. Workflow fields require dedicated operations. Closed and cancelled tickets are read-only.
       operationId: updateTicket
       x-implementation-status: implemented
       security:
@@ -411,7 +419,7 @@ paths:
               $ref: '#/components/schemas/UpdateTicket'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -439,12 +447,11 @@ paths:
     patch:
       tags:
         - Tickets
-      summary: Encaminhar ou atribuir chamado
-      description: >-
-        Exige permissão de encaminhamento. Equipe deve estar ativa e atendente pertencer a ela. Permite
-        assumir informando o próprio id. Se retirar atendente de in_progress/pending, retorna a open e encerra
-        eventual pausa de espera com ajuste do vencimento. Alterações, pausa e histórico são atômicos. Não
-        altera chamados closed/cancelled. Atribuir em resolved não encerra pausa de confirmação.
+      summary: Assign or transfer a ticket
+      description: Requires ticket_assignment. The team must be active and the assignee a member. Self-assignment is
+        supported. Removing an assignee while in_progress or pending returns the ticket to open and compensates an open
+        requester-wait pause. Changes and history are atomic. Assignment while resolved preserves the confirmation
+        pause.
       operationId: assignTicket
       x-implementation-status: implemented
       security:
@@ -457,7 +464,7 @@ paths:
               $ref: '#/components/schemas/TicketAssignment'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -485,15 +492,15 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Iniciar atendimento
-      description: Somente open. Operador autorizado inicia com equipe e atendente válidos; muda para in_progress.
+      summary: Start work
+      description: Only open tickets. Authorized support starts work with a valid team and assignee; transitions to in_progress.
       operationId: startTicket
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -521,12 +528,10 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Colocar chamado em espera
-      description: >-
-        Somente in_progress/pending. Exige motivo de espera e justificativa. Com SLA, awaiting_requester abre
-        ticket_sla_pause; fornecedor e execução agendada continuam contando. Repetir o mesmo motivo não
-        reinicia pausa. Trocar motivo encerra a pausa anterior, estende vencimento pela duração e abre outra
-        apenas se necessário, tudo na mesma transação.
+      summary: Wait for information or scheduled work
+      description: Only in_progress or pending. A pending reason and explanation are required. awaiting_requester pauses an
+        applied SLA; awaiting_supplier and scheduled_work do not. Repeating a reason does not restart the pause.
+        Changing the reason closes and compensates any previous pause and opens a new one if necessary, atomically.
       operationId: waitTicket
       x-implementation-status: implemented
       security:
@@ -539,7 +544,7 @@ paths:
               $ref: '#/components/schemas/WaitTicket'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -567,18 +572,17 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Retomar atendimento
-      description: >-
-        Somente pending. Exige operador autorizado, equipe e atendente válidos. Limpa pendingReason e retorna
-        a in_progress. Se houver pausa aberta de espera, preenche endedAt e estende slaDueAt pelo intervalo
-        exato. A pausa só pode ser contabilizada uma vez; estado, prazo e histórico mudam atomicamente.
+      summary: Resume work
+      description: Only pending tickets. Requires authorized support, a valid team and assignee. Clears pendingReason and
+        returns to in_progress. An open requester-wait pause is closed and its exact duration extends slaDueAt exactly
+        once in the same transaction.
       operationId: resumeTicket
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -606,12 +610,11 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Registrar solução
-      description: >-
-        Somente in_progress/pending. Exige operador autorizado e solução pública não vazia. Encerra eventual
-        pausa de espera e compensa sua duração antes de registrar resolvedAt. Limpa pendingReason, muda para
-        resolved e, com SLA, abre pausa awaiting_closure em resolvedAt. Atraso usa resolvedAt > slaDueAt.
-        Configuração pode definir autoCloseAt em horas corridas.
+      summary: Resolve a ticket
+      description: Only in_progress or pending. Requires authorized support and a nonblank public resolution. Compensates an
+        open requester-wait pause before setting resolvedAt. Clears pendingReason, transitions to resolved and opens
+        awaiting_closure when SLA applies. Overdue is evaluated at resolvedAt. Auto-close may be configured in elapsed
+        hours.
       operationId: resolveTicket
       x-implementation-status: implemented
       security:
@@ -624,7 +627,7 @@ paths:
               $ref: '#/components/schemas/ResolveTicket'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -652,12 +655,10 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Reabrir chamado resolvido
-      description: >-
-        Somente resolved. Solicitante ou operador autorizado em seu nome informa justificativa. Exige equipe e
-        atendente válidos. Encerra a pausa awaiting_closure e estende slaDueAt pela duração, sem reiniciar o
-        prazo. Preserva solução e datas anteriores no histórico, limpa resolution/resolvedAt/autoCloseAt e
-        retorna a in_progress. Sem SLA, não cria nem encerra pausas.
+      summary: Reopen a resolved ticket
+      description: Only resolved. The requester or authorized support supplies a reason. Requires a valid team and assignee.
+        Closes awaiting_closure and extends slaDueAt by its duration. Preserves the old resolution and dates in history,
+        clears resolution/resolvedAt/autoCloseAt and returns to in_progress. Tickets without SLA do not create pauses.
       operationId: reopenTicket
       x-implementation-status: implemented
       security:
@@ -670,7 +671,7 @@ paths:
               $ref: '#/components/schemas/ReasonInput'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -698,18 +699,17 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Confirmar encerramento
-      description: >-
-        Somente resolved. Solicitante confirma a solução; sistema também pode encerrar ao atingir autoCloseAt.
-        Define closedAt e fecha eventual pausa de confirmação sem estender slaDueAt. Atraso continua baseado
-        em resolvedAt. Encerramento automático é interno, sem chamada pública em nome do sistema.
+      summary: Confirm resolution and close
+      description: Only resolved. The requester confirms the solution. Sets closedAt and closes the confirmation pause without
+        extending slaDueAt; overdue remains evaluated at resolvedAt. The internal scheduler also closes eligible tickets
+        at autoCloseAt with a null actor.
       operationId: closeTicket
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -737,11 +737,9 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Cancelar chamado
-      description: >-
-        Somente open/in_progress/pending. Solicitante ou operador autorizado informa justificativa. Define
-        cancelledAt, limpa pendingReason e encerra eventual pausa sem estender o vencimento. Chamados
-        cancelados não são avaliados como atrasados.
+      summary: Cancel a ticket
+      description: Only open, in_progress or pending. The requester or authorized support supplies a reason. Sets cancelledAt,
+        clears pendingReason and closes any pause without extending the deadline. Cancelled tickets are not overdue.
       operationId: cancelTicket
       x-implementation-status: implemented
       security:
@@ -754,7 +752,7 @@ paths:
               $ref: '#/components/schemas/ReasonInput'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -782,10 +780,9 @@ paths:
     post:
       tags:
         - Tickets
-      summary: Alterar prioridade
-      description: >-
-        Operador autorizado altera prioridade de chamado não terminal com justificativa e histórico. Política
-        de SLA, duração copiada e vencimento permanecem inalterados; não há recálculo nesta operação.
+      summary: Change ticket priority
+      description: Authorized support changes priority on a nonterminal ticket with a reason and history. The applied SLA
+        policy, copied duration and deadline remain unchanged.
       operationId: changeTicketPriority
       x-implementation-status: implemented
       security:
@@ -798,7 +795,7 @@ paths:
               $ref: '#/components/schemas/ChangeTicketPriority'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -826,10 +823,9 @@ paths:
     get:
       tags:
         - Ticket conversation
-      summary: Listar conversa
-      description: >-
-        Participantes autorizados consultam comentários públicos; notas internas exigem permissão de suporte.
-        Resposta e paginação excluem notas sem autorização.
+      summary: List visible comments
+      description: Authorized participants see public comments. Internal notes require support permission and scope;
+        unauthorized notes are excluded before counting and pagination.
       operationId: listTicketComments
       x-implementation-status: implemented
       security:
@@ -839,7 +835,7 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -855,12 +851,10 @@ paths:
     post:
       tags:
         - Ticket conversation
-      summary: Enviar mensagem ou nota interna
-      description: >-
-        Permitido em estados não terminais. authorId vem da sessão; isInternal=true exige suporte autorizado.
-        Resposta pública do solicitante em pending/awaiting_requester retoma atendimento, limpa pendingReason,
-        encerra pausa e estende slaDueAt pelo tempo suspenso, atomicamente. Outras mensagens não alteram o
-        prazo. Em resolved, mensagem isolada não reabre; usar reopen.
+      summary: Add a comment
+      description: Allowed on nonterminal tickets. The author comes from the session. Internal notes require authorized
+        support. A public requester reply while pending/awaiting_requester resumes work and compensates the pause
+        atomically. Other comments do not change the SLA. Commenting on a resolved ticket does not reopen it.
       operationId: createTicketComment
       x-implementation-status: implemented
       security:
@@ -873,7 +867,7 @@ paths:
               $ref: '#/components/schemas/CreateTicketComment'
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -901,10 +895,9 @@ paths:
     get:
       tags:
         - Ticket conversation
-      summary: Listar anexos visíveis
-      description: >-
-        Retorna metadados somente de anexos autorizados; anexos de notas internas herdam a visibilidade. Não
-        expõe storageKey. Anexos com deletedAt preenchido não são disponibilizados.
+      summary: List visible attachments
+      description: Returns authorized metadata only. Comment attachments inherit comment visibility. Does not expose
+        storageKey or soft-deleted attachments.
       operationId: listTicketAttachments
       x-implementation-status: implemented
       security:
@@ -914,7 +907,7 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -930,12 +923,11 @@ paths:
     post:
       tags:
         - Ticket conversation
-      summary: Anexar arquivo
-      description: >-
-        Permitido em estados não terminais. commentId opcional deve pertencer ao mesmo chamado e ser acessível
-        ao autor. Sem comentário o anexo é público aos participantes; para arquivo interno, usar nota interna.
-        Valida tamanho, extensão, MIME e assinatura; limite padrão 10 MiB, configurável. Tipos: PDF, PNG,
-        JPEG, GIF, WebP, DOCX, XLSX e TXT.
+      summary: Upload an attachment
+      description: 'Allowed on nonterminal tickets. Optional commentId must refer to an accessible comment on the same ticket.
+        Direct attachments are public to authorized participants; internal files require an internal note. Validates
+        size, extension, MIME and signature. Default limit: 10 MiB, configurable. Types: PDF, PNG, JPEG, GIF, WebP,
+        DOCX, XLSX and TXT.'
       operationId: uploadTicketAttachment
       x-implementation-status: implemented
       security:
@@ -958,7 +950,7 @@ paths:
                   format: uuid
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -996,21 +988,19 @@ paths:
     get:
       tags:
         - Ticket conversation
-      summary: Baixar anexo
-      description: >-
-        Confere chamado, visibilidade do comentário e vínculo do anexo; entrega arquivo descriptografado. A
-        chave de armazenamento não é exposta nem funciona como autorização. Anexos com deletedAt preenchido
-        não são disponibilizados.
+      summary: Download an attachment
+      description: Checks ticket access, comment visibility and attachment ownership. Returns decrypted content. Storage keys
+        are never exposed and do not grant access. Soft-deleted attachments are unavailable.
       operationId: downloadTicketAttachment
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Conteúdo do arquivo
+          description: File content
           headers:
             Content-Disposition:
-              description: attachment com nome original sanitizado.
+              description: Attachment with a sanitized original filename.
               schema:
                 type: string
           content:
@@ -1037,11 +1027,9 @@ paths:
     get:
       tags:
         - Ticket conversation
-      summary: Consultar histórico do atendimento
-      description: >-
-        Somente leitura. Eventos e respectivos payloads internos são omitidos para solicitantes. actorId nulo
-        indica automação. Alterações geram eventos automaticamente; não há rota para inserir ou editar
-        histórico.
+      summary: List ticket history
+      description: Read-only. Internal events and their payloads are omitted for requesters. A null actor indicates
+        automation. Events are created by ticket operations and cannot be edited manually.
       operationId: listTicketHistory
       x-implementation-status: implemented
       security:
@@ -1055,7 +1043,7 @@ paths:
             $ref: '#/components/schemas/TicketEventType'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1072,8 +1060,8 @@ paths:
     get:
       tags:
         - Support teams
-      summary: Listar equipes
-      description: Catálogo limitado ao escopo autorizado. Inativos são incluídos apenas com permissão administrativa.
+      summary: List support teams
+      description: Requires catalog read permission. Inactive entries require administration.
       operationId: listSupportTeams
       x-implementation-status: implemented
       security:
@@ -1087,7 +1075,7 @@ paths:
             type: boolean
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1101,10 +1089,9 @@ paths:
     post:
       tags:
         - Support teams
-      summary: Cadastrar equipes
-      description: >-
-        Exige permissão administrativa. Nome único; referências devem existir e estar ativas. Categorias não
-        podem formar ciclos.
+      summary: Create a support team
+      description: Requires catalog administration and a unique name. References must be active. Category hierarchies must not
+        contain cycles.
       operationId: createSupportTeam
       x-implementation-status: implemented
       security:
@@ -1117,7 +1104,7 @@ paths:
               $ref: '#/components/schemas/CreateSupportTeam'
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1143,15 +1130,15 @@ paths:
     get:
       tags:
         - Support teams
-      summary: Consultar cadastro
-      description: Exige acesso ao catálogo.
+      summary: Get a support team
+      description: Requires catalog access. Inactive entries require administration.
       operationId: getSupportTeam
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1167,11 +1154,9 @@ paths:
     patch:
       tags:
         - Support teams
-      summary: Atualizar cadastro
-      description: >-
-        Exige permissão administrativa. Não exclui histórico nem redistribui chamados. Desativação impede
-        novas utilizações. Categoria não pode formar ciclos; mudança de equipe padrão vale para novas
-        aberturas.
+      summary: Update a support team
+      description: Requires catalog administration. Preserves history and existing ticket assignments. Deactivation prevents
+        new use. Category hierarchies must not contain cycles. Default team changes affect new tickets only.
       operationId: updateSupportTeam
       x-implementation-status: implemented
       security:
@@ -1184,7 +1169,7 @@ paths:
               $ref: '#/components/schemas/UpdateSupportTeam'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1205,8 +1190,8 @@ paths:
     get:
       tags:
         - Ticket categories
-      summary: Listar categorias
-      description: Catálogo limitado ao escopo autorizado. Inativos são incluídos apenas com permissão administrativa.
+      summary: List ticket categories
+      description: Requires catalog read permission. Inactive entries require administration.
       operationId: listTicketCategories
       x-implementation-status: implemented
       security:
@@ -1220,7 +1205,7 @@ paths:
             type: boolean
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1234,10 +1219,9 @@ paths:
     post:
       tags:
         - Ticket categories
-      summary: Cadastrar categorias
-      description: >-
-        Exige permissão administrativa. Nome único; referências devem existir e estar ativas. Categorias não
-        podem formar ciclos.
+      summary: Create a ticket category
+      description: Requires catalog administration and a unique name. References must be active. Category hierarchies must not
+        contain cycles.
       operationId: createTicketCategory
       x-implementation-status: implemented
       security:
@@ -1250,7 +1234,7 @@ paths:
               $ref: '#/components/schemas/CreateTicketCategory'
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1276,15 +1260,15 @@ paths:
     get:
       tags:
         - Ticket categories
-      summary: Consultar cadastro
-      description: Exige acesso ao catálogo.
+      summary: Get a ticket category
+      description: Requires catalog access. Inactive entries require administration.
       operationId: getTicketCategory
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1300,11 +1284,9 @@ paths:
     patch:
       tags:
         - Ticket categories
-      summary: Atualizar cadastro
-      description: >-
-        Exige permissão administrativa. Não exclui histórico nem redistribui chamados. Desativação impede
-        novas utilizações. Categoria não pode formar ciclos; mudança de equipe padrão vale para novas
-        aberturas.
+      summary: Update a ticket category
+      description: Requires catalog administration. Preserves history and existing ticket assignments. Deactivation prevents
+        new use. Category hierarchies must not contain cycles. Default team changes affect new tickets only.
       operationId: updateTicketCategory
       x-implementation-status: implemented
       security:
@@ -1317,7 +1299,7 @@ paths:
               $ref: '#/components/schemas/UpdateTicketCategory'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1345,8 +1327,8 @@ paths:
     get:
       tags:
         - Support teams
-      summary: Listar membros da equipe
-      description: Exige autorização para consultar a equipe; a lista permite selecionar atendentes.
+      summary: List team members
+      description: Requires permission to read the team. The response identifies members available for ticket assignment.
       operationId: listSupportTeamMembers
       x-implementation-status: implemented
       security:
@@ -1356,7 +1338,7 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1386,17 +1368,17 @@ paths:
     put:
       tags:
         - Support teams
-      summary: Vincular membro à equipe
-      description: >-
-        Exige administração da equipe e usuário ativo. Operação idempotente; vínculo existente retorna
-        sucesso.
+      summary: Add a team member
+      description: Requires team administration. Revalidates an existing, nondeleted user with active credentials, effective
+        support permission and a branch in the operator scope. Idempotent. A batch consists of independent calls and may
+        partially succeed.
       operationId: addSupportTeamMember
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1416,17 +1398,16 @@ paths:
     delete:
       tags:
         - Support teams
-      summary: Remover membro da equipe
-      description: >-
-        Exige administração da equipe. Retorna 409 enquanto houver chamados não terminais atribuídos ao membro
-        nessa equipe; transferir ou retirar atribuições antes. Operação idempotente.
+      summary: Remove a team member
+      description: Requires team administration. Returns 409 while the member has nonterminal tickets assigned in this team;
+        transfer or unassign them first. Idempotent.
       operationId: removeSupportTeamMember
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '204':
-          description: Operação concluída
+          description: Operation completed
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1443,10 +1424,8 @@ paths:
     get:
       tags:
         - SLA policies
-      summary: Listar políticas de prazo de solução
-      description: >-
-        Lista políticas de prazo de solução. Exige consulta do catálogo; inativas exigem acesso
-        administrativo. Filtrar por prioridade permite escolher uma política na abertura do chamado.
+      summary: List SLA policies
+      description: Reading inactive policies requires administration. Filter by priority to choose a policy when opening a ticket.
       operationId: listSlaPolicies
       x-implementation-status: implemented
       security:
@@ -1464,7 +1443,7 @@ paths:
             $ref: '#/components/schemas/TicketPriority'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1478,10 +1457,9 @@ paths:
     post:
       tags:
         - SLA policies
-      summary: Cadastrar política de prazo de solução
-      description: >-
-        Exige administração de SLA. Cadastra nome único, prioridade e duração positiva em minutos corridos;
-        ativa por padrão. Não há calendário, prazo de primeira resposta ou versionamento.
+      summary: Create an SLA policy
+      description: Requires SLA administration. The name is unique, priority is required and duration is a positive number of
+        elapsed minutes. Active by default. No business calendar, first-response deadline or policy versioning.
       operationId: createSlaPolicy
       x-implementation-status: implemented
       security:
@@ -1494,7 +1472,7 @@ paths:
               $ref: '#/components/schemas/CreateSlaPolicy'
       responses:
         '201':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1520,17 +1498,15 @@ paths:
     get:
       tags:
         - SLA policies
-      summary: Consultar política de prazo de solução
-      description: >-
-        Exige acesso ao catálogo. Retorna a configuração atual da política; o chamado guarda sua própria cópia
-        do prazo aplicado.
+      summary: Get an SLA policy
+      description: Requires catalog access. Returns the current policy configuration; each ticket retains its own copied duration.
       operationId: getSlaPolicy
       x-implementation-status: implemented
       security:
         - accessCookie: []
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1546,11 +1522,10 @@ paths:
     patch:
       tags:
         - SLA policies
-      summary: Atualizar política de prazo de solução
-      description: >-
-        Exige administração de SLA. Atualiza nome, prioridade, prazo de solução ou status ativo/inativo.
-        Mudanças afetam somente novos chamados; valores copiados e vencimentos anteriores são preservados.
-        Desativação impede novas aplicações. Políticas referenciadas não são excluídas.
+      summary: Update an SLA policy
+      description: Requires SLA administration. Updates name, priority, resolution duration or active status. Changes affect
+        new tickets only; copied durations and deadlines remain unchanged. Deactivation prevents new applications.
+        Referenced policies are retained.
       operationId: updateSlaPolicy
       x-implementation-status: implemented
       security:
@@ -1563,7 +1538,7 @@ paths:
               $ref: '#/components/schemas/UpdateSlaPolicy'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1591,12 +1566,10 @@ paths:
     get:
       tags:
         - Ticket conversation
-      summary: Consultar pausas do SLA
-      description: >-
-        Lista intervalos abertos e encerrados em ordem de startedAt, respeitando acesso ao chamado e
-        paginação. Sem SLA ou sem pausas retorna lista vazia. Esta rota é somente leitura; wait/resume,
-        resposta do solicitante e demais transições controlam os intervalos. Não permite editar pausas nem
-        ajustar prazos manualmente.
+      summary: List SLA pauses
+      description: Lists open and closed intervals ordered by startedAt, with ticket access checks and pagination. Tickets
+        without SLA or pauses return an empty page. Workflow operations manage intervals; pauses and deadlines cannot be
+        edited manually.
       operationId: listTicketSlaPauses
       x-implementation-status: implemented
       security:
@@ -1606,7 +1579,7 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: Operação concluída
+          description: Operation completed
           content:
             application/json:
               schema:
@@ -1619,6 +1592,304 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /branches/{branchId}:
+    patch:
+      tags:
+        - Branches
+      summary: Update a branch
+      description: Requires administrative permission and ADMIN_BRANCH membership. Preserves ID and relationships. Rejects
+        duplicate names on other branches. Legacy addresses remain null when omitted.
+      security: &a1
+        - accessCookie: []
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBranch'
+      responses:
+        '200':
+          description: Branch updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
+  /tickets/my-pending:
+    get:
+      tags:
+        - Tickets
+      summary: List my assigned active tickets
+      description: Requires ticket_support.update. The assignee comes from the session. Includes only open, in_progress and
+        pending within support branch/team scope. Filters precede counting and pagination. Ordered by createdAt DESC, id
+        DESC. Only page and pageSize are accepted.
+      security: *a1
+      parameters:
+        - &a2
+          $ref: '#/components/parameters/Page'
+        - &a3
+          $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Assigned active tickets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      x-implementation-status: implemented
+  /user/requester:
+    post:
+      tags:
+        - Users
+      summary: Create a user account
+      description: Managers and administrators with user.create permission may create this fixed role. Managers may grant only
+        their own branches. Body-supplied roles are rejected. Credential, user, role and branch links are committed
+        atomically.
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUser'
+      responses:
+        '201':
+          description: User created with the route-defined role
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
+  /user/agent:
+    post:
+      tags:
+        - Users
+      summary: Create an agent account
+      description: Managers and administrators with user.create permission may create this fixed role. Managers may grant only
+        their own branches. Body-supplied roles are rejected. Credential, user, role and branch links are committed
+        atomically.
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUser'
+      responses:
+        '201':
+          description: User created with the route-defined role
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
+  /user/manager:
+    post:
+      tags:
+        - Users
+      summary: Create a manager account
+      description: Administrators with user.create permission may create this fixed role. Managers may grant only their own
+        branches. Body-supplied roles are rejected. Credential, user, role and branch links are committed atomically.
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUser'
+      responses:
+        '201':
+          description: User created with the route-defined role
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
+  /user/admin:
+    post:
+      tags:
+        - Users
+      summary: Create an admin account
+      description: Administrators with user.create permission may create this fixed role. Managers may grant only their own
+        branches. Body-supplied roles are rejected. Credential, user, role and branch links are committed atomically.
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUser'
+      responses:
+        '201':
+          description: User created with the route-defined role
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
+  /support-teams/{teamId}/available-users:
+    get:
+      tags:
+        - Support teams
+      summary: Search eligible users outside a team
+      description: Requires support_team.update and an active team. Excludes existing members, deleted users and inactive
+        credentials. Requires effective support permission and a branch within operator scope. Matches partial
+        name/email case-insensitively after authorized candidates are decrypted in memory. Scans at most 10000
+        candidates before counting and pagination; larger directories return 422.
+      security: *a1
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - &a4
+          $ref: '#/components/parameters/Search'
+        - *a2
+        - *a3
+      responses:
+        '200':
+          description: Eligible user options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedUserOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/DirectoryTooLarge'
+      x-implementation-status: implemented
+  /users/requesters:
+    get:
+      tags:
+        - Users
+      summary: Search requesters in an authorized branch
+      description: Requires ticket_on_behalf.create and access to the selected branch. Returns only users belonging to it with
+        active credentials. Search and cost limits match available-users; this is not a public directory.
+      security: *a1
+      parameters:
+        - name: branchId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - *a4
+        - *a2
+        - *a3
+      responses:
+        '200':
+          description: Requester options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedUserOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/DirectoryTooLarge'
+      x-implementation-status: implemented
+  /users/me:
+    get:
+      tags:
+        - Users
+      summary: Get my profile
+      description: Available to every authenticated role. The user is selected only from the session.
+      security: *a1
+      responses:
+        '200':
+          description: Current profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SelfProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-implementation-status: implemented
+    patch:
+      tags:
+        - Users
+      summary: Update my profile
+      description: Atomic self-service name/email/password update. Email remains encrypted with a normalized lookup hash and
+        active uniqueness. A name-only update preserves the session. A changed email or supplied newPassword requires
+        original authentication within 5 minutes; refresh does not renew that time. Credential changes increment
+        authVersion, revoke all refresh sessions, clear both cookies and require login. Old access and refresh tokens
+        are rejected by guards, including tokens issued before this version upgrade.
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSelfProfile'
+      responses:
+        '200':
+          description: Updated profile and login requirement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SelfProfileUpdateResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      x-implementation-status: implemented
 components:
   securitySchemes:
     accessCookie:
@@ -1645,6 +1916,12 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+    Search:
+      name: search
+      in: query
+      schema:
+        type: string
+        maxLength: 200
   schemas:
     Login:
       type: object
@@ -1684,6 +1961,7 @@ components:
           items:
             type: string
             format: uuid
+          uniqueItems: true
         name:
           type: string
           minLength: 1
@@ -1733,6 +2011,15 @@ components:
           format: uuid
         name:
           type: string
+        address:
+          type: string
+          maxLength: 500
+          nullable: true
+          description: Full textual address. Null is retained for legacy records.
+      required:
+        - id
+        - name
+        - address
     Error:
       type: object
       properties:
@@ -1821,7 +2108,7 @@ components:
         number:
           type: string
           pattern: ^[0-9]+$
-          description: Número bigint serializado como string para evitar perda de precisão.
+          description: Bigint number serialized as a string to preserve precision.
         title:
           type: string
           maxLength: 200
@@ -1888,26 +2175,24 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Política opcional escolhida na abertura; permanece a mesma durante o atendimento.
+          description: Optional policy selected at creation; remains unchanged during the workflow.
         slaResolutionMinutes:
           type: integer
           minimum: 1
           nullable: true
-          description: Cópia do prazo na abertura, em minutos corridos; não acompanha edições da política.
+          description: Duration copied at creation in elapsed minutes; policy edits do not change it.
         slaDueAt:
           type: string
           format: date-time
           nullable: true
-          description: >-
-            Abertura + prazo copiado + intervalos suspensos compensados ao retomar. Somente pausas estendem o
-            vencimento; prioridade e edição da política não alteram a meta.
+          description: Creation time plus copied duration plus compensated pauses. Only pauses extend the deadline; priority
+            changes and policy edits do not.
         isOverdue:
           type: boolean
           readOnly: true
-          description: >-
-            Sem SLA ou cancelled: false. Em resolved/closed: resolvedAt > slaDueAt. Em estados ativos:
-            comparar startedAt da pausa aberta com slaDueAt, ou a data atual quando não houver pausa. Pausar
-            não apaga atraso existente.
+          description: 'False without SLA or when cancelled. For resolved/closed: resolvedAt > slaDueAt. For active tickets:
+            compare the open pause startedAt, or the current time without a pause. Pausing preserves an existing overdue
+            state.'
         isSlaPaused:
           type: boolean
           readOnly: true
@@ -1927,20 +2212,21 @@ components:
         description:
           type: string
           minLength: 1
+          maxLength: 5000
         branchId:
           type: string
           format: uuid
         requesterId:
           type: string
           format: uuid
-          description: Omitir para usar o usuário autenticado. Abrir em nome de outra pessoa exige permissão.
+          description: Omit to use the authenticated user. Opening on behalf of someone else requires permission.
         categoryId:
           type: string
           format: uuid
         teamId:
           type: string
           format: uuid
-          description: Opcional; quando ausente, usar equipe padrão ativa da categoria, se houver.
+          description: Optional; defaults to the active category team if one exists.
         priority:
           $ref: '#/components/schemas/TicketPriority'
         relatedTicketId:
@@ -1949,9 +2235,8 @@ components:
         slaPolicyId:
           type: string
           format: uuid
-          description: >-
-            Política ativa compatível com a prioridade inicial. Omitir cria sem SLA; política, duração copiada
-            e vencimento são fixados na abertura.
+          description: An active policy matching the initial priority. Omit for no SLA. Policy and copied duration are fixed at
+            creation; pauses may extend the deadline.
     UpdateTicket:
       type: object
       additionalProperties: false
@@ -1963,14 +2248,14 @@ components:
         description:
           type: string
           minLength: 1
+          maxLength: 5000
         categoryId:
           type: string
           format: uuid
           nullable: true
       minProperties: 1
-      description: >-
-        Não altera status, prioridade, equipe, responsável, solicitante ou filial. Trocar categoria não
-        redistribui o chamado.
+      description: Does not change status, priority, team, assignee, requester or branch. Changing category does not reassign
+        the ticket.
     TicketAssignment:
       type: object
       additionalProperties: false
@@ -1984,12 +2269,10 @@ components:
           format: uuid
           nullable: true
       minProperties: 1
-      description: >-
-        Campo omitido mantém o valor; null remove o vínculo. Atendente exige equipe e vínculo de membro.
-        Trocar equipe limpa atendente incompatível; retirar atendente de in_progress/pending retorna a open,
-        limpa pendingReason e encerra eventual pausa de espera, estendendo o vencimento pelo intervalo
-        suspenso. Em resolved, pode preparar responsável para reabertura sem mudar estado ou encerrar a pausa
-        de confirmação.
+      description: Omitted fields retain their values; null removes the link. The assignee must belong to the team. Changing
+        teams clears an incompatible assignee. Removing the assignee from in_progress/pending returns to open, clears
+        pendingReason and compensates a requester-wait pause. Assignment while resolved preserves the state and
+        confirmation pause.
     WaitTicket:
       type: object
       additionalProperties: false
@@ -2035,9 +2318,7 @@ components:
           type: string
           maxLength: 1000
           minLength: 1
-      description: >-
-        Altera somente a prioridade com justificativa. Política aplicada, prazo copiado e vencimento de SLA
-        permanecem inalterados.
+      description: Changes priority with a reason. The applied SLA policy, copied duration and deadline remain unchanged.
     TicketComment:
       type: object
       additionalProperties: false
@@ -2128,7 +2409,7 @@ components:
           maxLength: 20
           pattern: ^[a-z0-9]{0,20}$
           example: png
-          description: Extensão validada em minúsculas e sem ponto. Legados sem extensão identificável usam string vazia.
+          description: Validated lowercase extension without a dot. Legacy files with no identifiable extension use an empty string.
         updatedAt:
           type: string
           format: date-time
@@ -2214,6 +2495,7 @@ components:
           minLength: 1
         description:
           type: string
+          maxLength: 1000
         isActive:
           type: boolean
           default: true
@@ -2228,6 +2510,7 @@ components:
         description:
           type: string
           nullable: true
+          maxLength: 1000
         isActive:
           type: boolean
       minProperties: 1
@@ -2296,6 +2579,7 @@ components:
           minLength: 1
         description:
           type: string
+          maxLength: 1000
         parentId:
           type: string
           format: uuid
@@ -2316,6 +2600,7 @@ components:
         description:
           type: string
           nullable: true
+          maxLength: 1000
         parentId:
           type: string
           format: uuid
@@ -2345,7 +2630,7 @@ components:
           type: integer
           minimum: 1
           example: 480
-          description: Prazo de solução em minutos corridos. 480 = 8 horas; inclui noites, fins de semana e feriados.
+          description: Resolution duration in elapsed minutes. 480 = 8 hours, including nights, weekends and holidays.
         isActive:
           type: boolean
           default: true
@@ -2379,7 +2664,7 @@ components:
           type: integer
           minimum: 1
           example: 480
-          description: Prazo de solução em minutos corridos. 480 = 8 horas; inclui noites, fins de semana e feriados.
+          description: Resolution duration in elapsed minutes. 480 = 8 hours, including nights, weekends and holidays.
         isActive:
           type: boolean
           default: true
@@ -2620,12 +2905,10 @@ components:
           type: integer
           minimum: 1
           example: 480
-          description: Prazo de solução em minutos corridos. 480 = 8 horas; inclui noites, fins de semana e feriados.
+          description: Resolution duration in elapsed minutes. 480 = 8 hours, including nights, weekends and holidays.
         isActive:
           type: boolean
-      description: >-
-        Mudanças valem apenas para novas aplicações. Chamados existentes preservam os valores copiados na
-        abertura.
+      description: Changes apply to new tickets only. Existing tickets retain values copied at creation.
     TicketSlaPause:
       type: object
       additionalProperties: false
@@ -2655,9 +2938,8 @@ components:
           format: date-time
           nullable: true
           description: Nulo indica pausa aberta. Ao encerrar deve ser maior ou igual a startedAt.
-      description: >-
-        Intervalo de suspensão do SLA. No máximo uma pausa aberta por chamado; somente para chamados com SLA.
-        Gerenciado automaticamente pelas transições; intervalos encerrados são imutáveis.
+      description: An SLA suspension interval, only for tickets with SLA. At most one open pause per ticket. Managed by
+        workflow transitions; closed intervals are immutable.
     TicketSlaPausePage:
       type: object
       additionalProperties: false
@@ -2685,6 +2967,123 @@ components:
         totalPages:
           type: integer
           minimum: 0
+    CreateBranch:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - address
+      properties: &a5
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        address:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+      description: Name and address are trimmed. New branches require both fields.
+    UpdateBranch:
+      type: object
+      additionalProperties: false
+      properties: *a5
+      description: At least one field is required. Trim strings, reject null and unknown fields, and preserve omitted fields.
+        Renaming ADMIN_BRANCH is forbidden; its address may be updated.
+      minProperties: 1
+    SelectableUser:
+      type: object
+      additionalProperties: false
+      required: &a6
+        - id
+        - name
+        - email
+        - roles
+      properties: &a7
+        id:
+          type: string
+          format: uuid
+          description: Technical identifier. Display name and email in selection controls.
+        name:
+          type: string
+          maxLength: 200
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        roles:
+          type: array
+          items:
+            type: string
+            enum:
+              - user
+              - agent
+              - manager
+              - admin
+    PagedUserOptions:
+      type: object
+      required:
+        - items
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SelectableUser'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    SelfProfile:
+      type: object
+      additionalProperties: false
+      required: *a6
+      properties: *a7
+    UpdateSelfProfile:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        newPassword:
+          type: string
+          minLength: 5
+          maxLength: 100
+          writeOnly: true
+      description: Name is trimmed; email is trimmed and lowercased. Password is not trimmed. Omit an empty newPassword.
+        Unknown fields including ID, roles, branches and confirmPassword are rejected.
+    SelfProfileUpdateResult:
+      type: object
+      additionalProperties: false
+      required:
+        - profile
+        - reauthenticationRequired
+      properties:
+        profile:
+          $ref: '#/components/schemas/SelfProfile'
+        reauthenticationRequired:
+          type: boolean
   responses:
     BadRequest:
       description: Payload validation failed
@@ -2699,25 +3098,25 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Forbidden:
-      description: Sem permissão para a operação ou recurso.
+      description: Missing permission or resource access.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     NotFound:
-      description: Recurso ou vínculo não encontrado.
+      description: Resource or membership not found.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     Conflict:
-      description: Estado incompatível, nome duplicado, referências inconsistentes ou regra de negócio violada.
+      description: Incompatible state, duplicate name, inconsistent reference or business rule violation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     TooManyRequests:
-      description: Limite de requisições excedido.
+      description: Rate limit exceeded.
       content:
         application/json:
           schema:
@@ -2729,8 +3128,11 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     UnsupportedMediaType:
-      description: Formato ou assinatura de arquivo não permitido.
+      description: Unsupported file format or signature.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    DirectoryTooLarge:
+      description: The authorized eligible directory exceeds 10000 candidates. Indexed search is required; no partial or
+        misleading page is returned.

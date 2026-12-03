@@ -35,11 +35,17 @@ export class AuthGuard implements CanActivate {
 
       const user = await this.usersService.findByIdWithRolesAndPermissions(payload.sub);
 
-      if (!user) {
+      if (
+        !user?.credential ||
+        !Number.isInteger(payload.authVersion) ||
+        payload.authVersion !== user.credential.authVersion ||
+        !Number.isInteger(payload.authenticatedAt)
+      ) {
         throw new UnauthorizedException();
       }
 
       req.user = user;
+      req.authenticatedAt = payload.authenticatedAt;
     } catch {
       throw new UnauthorizedException();
     }

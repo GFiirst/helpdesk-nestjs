@@ -102,6 +102,8 @@ export class AuthService {
 
     const payload = {
       sub: existingCredential.user.id,
+      authVersion: existingCredential.authVersion,
+      authenticatedAt: Math.floor(Date.now() / 1000),
     };
 
     const accessExpirationMinutes = this.configService.getOrThrow<number>('JWT_ACCESS_EXPIRATION_MINUTES');
@@ -127,7 +129,7 @@ export class AuthService {
 
     const refreshToken = await this.jwtService.signAsync(
       {
-        sub: existingCredential.user.id,
+        ...payload,
         tokenId: refreshTokenEntity.id,
       },
       {
@@ -160,6 +162,8 @@ export class AuthService {
 
     const payload = {
       sub: credential.user.id,
+      authVersion: credential.authVersion,
+      authenticatedAt: req.authenticatedAt,
     };
 
     const expirationMinutes = this.configService.getOrThrow<number>('JWT_ACCESS_EXPIRATION_MINUTES');
@@ -234,6 +238,7 @@ export class AuthService {
       {
         sub: credential.user.id,
         purpose: 'password-reset',
+        authVersion: credential.authVersion,
         passwordVersion: this.hashToken(credential.password),
       } satisfies PasswordResetPayload,
       {
@@ -275,12 +280,17 @@ export class AuthService {
         lock: { mode: 'pessimistic_write' },
       });
 
-      if (!credential || !this.tokenMatches(credential.password, payload.passwordVersion)) {
+      if (
+        !credential ||
+        payload.authVersion !== credential.authVersion ||
+        !this.tokenMatches(credential.password, payload.passwordVersion)
+      ) {
         this.logger.warn(`Password reset token was already used or invalidated for user: ${payload.sub}`);
         throw new UnauthorizedException('Password reset token is invalid or has already been used');
       }
 
       credential.password = hashedPassword;
+      credential.authVersion += 1;
       await manager.save(credential);
       await manager.update(
         RefreshToken,

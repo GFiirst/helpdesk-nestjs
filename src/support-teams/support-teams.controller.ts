@@ -1,7 +1,9 @@
+import { UserOptionsPageDto } from 'src/users/dto/user-response.dto';
+import { UserOptionsQueryDto } from 'src/users/dto/user-options-query.dto';
 import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
 import { Action } from 'src/casl/enums/casl-action';
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiBody, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiCookieAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CatalogQueryDto, PageQueryDto } from 'src/common/dto/page-query.dto';
 import { SupportTeamsService } from './support-teams.service';
 import { CreateSupportTeamDto } from './dto/create-support-team.dto';
@@ -43,6 +45,13 @@ export class SupportTeamsController {
   @CheckPolicies((ability: AppAbility) => ability.can(Action.Read, 'support_team'))
   members(@Param('teamId', ParseUUIDPipe) teamId: string, @Query() query: PageQueryDto) {
     return this.supportTeamsService.findMembers(teamId, query);
+  }
+
+  @Get(':teamId/available-users')
+  @ApiOkResponse({ type: UserOptionsPageDto })
+  @CheckPolicies((ability: AppAbility) => ability.can(Action.Update, 'support_team'))
+  availableUsers(@Param('teamId', ParseUUIDPipe) teamId: string, @Query() query: UserOptionsQueryDto) {
+    return this.supportTeamsService.availableUsers(teamId, query);
   }
 
   @Put(':teamId/members/:userId')

@@ -11,7 +11,8 @@ export class CreateTicketCategoryDto {
 
   @IfPresent()
   @IsString()
-  @ApiPropertyOptional()
+  @MaxLength(1000)
+  @ApiPropertyOptional({ maxLength: 1000 })
   description?: string;
 
   @IfPresent()

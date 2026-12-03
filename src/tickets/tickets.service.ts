@@ -1,3 +1,4 @@
+import { PageQueryDto } from 'src/common/dto/page-query.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
@@ -111,7 +112,16 @@ export class TicketsService {
     });
   }
 
-  async findAll(query: TicketQueryDto) {
+  async findMyPending(query: PageQueryDto) {
+    this.currentUserService.require(Action.Update, 'ticket_support');
+    return this.findPage(query, true);
+  }
+
+  findAll(query: TicketQueryDto) {
+    return this.findPage(query);
+  }
+
+  private async findPage(query: TicketQueryDto, myPending = false) {
     if (query.createdFrom && query.createdTo && new Date(query.createdFrom) > new Date(query.createdTo)) {
       throw new BadRequestException('createdFrom must be before createdTo');
     }
@@ -120,7 +130,16 @@ export class TicketsService {
       .createQueryBuilder('ticket')
       .leftJoinAndSelect('ticket.slaPauses', 'pause', 'pause."endedAt" IS NULL')
       .setParameter('now', now);
-    this.ticketVisibilityService.apply(builder);
+    if (myPending) {
+      this.ticketVisibilityService.applySupport(builder);
+      builder
+        .andWhere('ticket.assignedToId = :currentAssignee', { currentAssignee: this.currentUserService.userId })
+        .andWhere('ticket.status IN (:...activeStatuses)', {
+          activeStatuses: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS, TicketStatus.PENDING],
+        });
+    } else {
+      this.ticketVisibilityService.apply(builder);
+    }
     for (const field of ['status', 'priority', 'teamId', 'assignedToId', 'requesterId', 'branchId', 'categoryId'] as const) {
       if (query[field] !== undefined) builder.andWhere(`ticket.${field} = :${field}`, { [field]: query[field] });
     }

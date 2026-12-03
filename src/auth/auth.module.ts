@@ -1,3 +1,4 @@
+import { CurrentUserModule } from './current-user/current-user.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Credential } from 'src/auth/entities/credential.entity';
@@ -8,11 +9,7 @@ import { UsersModule } from '../users/users.module';
 import { EmailModule } from '../email/email.module';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([Credential, RefreshToken]),
-    UsersModule,
-    EmailModule,
-  ],
+  imports: [CurrentUserModule, TypeOrmModule.forFeature([Credential, RefreshToken]), UsersModule, EmailModule],
   controllers: [AuthController],
   providers: [AuthService],
 })

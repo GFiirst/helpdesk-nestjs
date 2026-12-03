@@ -1,10 +1,19 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsNotEmpty, IsString, MaxLength } from "class-validator";
+import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
-export class createBranchDto{
-    @IsString()
-    @IsNotEmpty({ message: 'Branch name is required' })
-    @MaxLength(200, { message: 'Branch name must be less than 200 characters' })
-    @ApiProperty({ example: 'Branch name' })
-    name: string;
+export class CreateBranchDto {
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  name: string;
+
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  @ApiProperty({ minLength: 1, maxLength: 500 })
+  address: string;
 }

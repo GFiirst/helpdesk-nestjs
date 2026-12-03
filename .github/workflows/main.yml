@@ -41,6 +41,9 @@ jobs:
       FIELD_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       COOKIE_SECURE: 'false'
       ORIGIN: http://localhost:3000
+      ADMIN_BRANCH: Helpdesk Test Administration
+      SEED_DATABASE_ON_STARTUP: 'false'
+      FILE_PATH: /tmp/helpdesk-test-uploads
       BCRYPT_SALT: 4
       FILE_ENCRYPTION_KEK: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:

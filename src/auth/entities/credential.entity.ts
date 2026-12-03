@@ -18,6 +18,9 @@ export class Credential extends BaseEntity {
   @Column({ length: 255 })
   password: string;
 
+  @Column({ default: 0 })
+  authVersion: number;
+
   @OneToOne(() => User, (user) => user.credential)
   user: User;
 

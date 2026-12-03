@@ -14,7 +14,8 @@ export class CreateTicketDto {
   @IsString()
   @IsNotEmpty()
   @Matches(/\S/)
-  @ApiProperty({ minLength: 1 })
+  @MaxLength(5000)
+  @ApiProperty({ minLength: 1, maxLength: 5000 })
   description: string;
 
   @IsUUID()

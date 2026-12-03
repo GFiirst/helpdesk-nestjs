@@ -7,7 +7,8 @@ import { CatalogQueryDto, PageQueryDto } from 'src/common/dto/page-query.dto';
 import { PagedResponseDto } from 'src/common/dto/paged-response.dto';
 import { Ticket } from 'src/tickets/entities/ticket.entity';
 import { TicketStatus } from 'src/tickets/enums/ticket-status';
-import { User } from 'src/users/entity/user.entity';
+import { UserOptionsService } from 'src/users/user-options.service';
+import { UserOptionsQueryDto } from 'src/users/dto/user-options-query.dto';
 import { SupportTeam } from './entities/support-team.entity';
 import { SupportTeamMember } from './entities/support-team-member.entity';
 import { CreateSupportTeamDto } from './dto/create-support-team.dto';
@@ -22,6 +23,7 @@ export class SupportTeamsService {
     private readonly supportTeamMembersRepository: Repository<SupportTeamMember>,
     private readonly dataSource: DataSource,
     private readonly currentUserService: CurrentUserService,
+    private readonly userOptionsService: UserOptionsService,
   ) {}
 
   async findAll(query: CatalogQueryDto) {
@@ -107,13 +109,19 @@ export class SupportTeamsService {
     );
   }
 
+  async availableUsers(teamId: string, query: UserOptionsQueryDto) {
+    this.currentUserService.require(Action.Update, 'support_team');
+    const team = await this.findOne(teamId);
+    if (!team.isActive) throw new ConflictException('Team is inactive');
+    return this.userOptionsService.availableUsers(teamId, query, this.currentUserService);
+  }
+
   async addMember(teamId: string, userId: string) {
     return this.dataSource.transaction(async (manager) => {
       const team = await manager.findOne(SupportTeam, { where: { id: teamId }, lock: { mode: 'pessimistic_write' } });
       if (!team) throw new NotFoundException('Team not found');
       if (!team.isActive) throw new ConflictException('Team is inactive');
-      const user = await manager.findOneBy(User, { id: userId });
-      if (!user) throw new NotFoundException('User not found');
+      const user = await this.userOptionsService.loadEligibleMember(manager, userId, this.currentUserService);
       const existingMember = await manager.findOneBy(SupportTeamMember, { teamId, userId });
       if (!existingMember) {
         const member = new SupportTeamMember();
