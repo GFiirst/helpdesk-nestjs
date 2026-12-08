@@ -4,6 +4,9 @@ export class AuthenticatedUserDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
+  @ApiProperty({ example: 'Ana Souza' })
+  name: string;
+
   @ApiProperty({ example: 'user@example.com' })
   email: string;
 

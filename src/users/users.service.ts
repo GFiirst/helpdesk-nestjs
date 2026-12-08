@@ -189,6 +189,7 @@ export class UsersService {
   toResponse(user: User) {
     return {
       id: user.id,
+      name: user.name,
       email: user.credential?.emailEncrypted ? this.fieldEncryptionService.decrypt(user.credential.emailEncrypted) : undefined,
       roles: user.roles?.map((role) => role.role) ?? [],
     };

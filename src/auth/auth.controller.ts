@@ -2,7 +2,7 @@ import { CurrentUserService } from './current-user/current-user.service';
 import { UserRoles } from 'src/roles/enums/user-roles';
 import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { AppAbility, CheckPolicies } from 'src/casl/decorators/check-policies.decorator';
 import { Action } from 'src/casl/enums/casl-action';
@@ -67,6 +67,7 @@ export class AuthController {
   }
 
   @Get('validate')
+  @SkipThrottle()
   @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Validate the authenticated session' })
   @ApiOkResponse({ type: AuthenticatedUserDto })

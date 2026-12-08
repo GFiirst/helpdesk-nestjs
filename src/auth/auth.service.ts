@@ -365,6 +365,7 @@ export class AuthService {
   private toAuthenticatedUser(credential: Credential) {
     return {
       id: credential.user.id,
+      name: credential.user.name,
       email: this.fieldEncryptionService.decrypt(credential.emailEncrypted),
       roles: credential.user.roles?.map((role) => role.role) ?? [],
     };
